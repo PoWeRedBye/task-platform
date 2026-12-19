@@ -1,0 +1,183 @@
+name: CI / Deploy API
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Default to no permissions; each job asks only for what it needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Never cancel a running deploy half-way; PR runs can be superseded.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  AWS_REGION: eu-west-1
+  TF_IN_AUTOMATION: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+  CHECKPOINT_DISABLE: '1'
+
+jobs:
+  verify:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build shared package and generate Prisma client
+        run: |
+          pnpm --filter @task-platform/shared build
+          pnpm --filter @task-platform/api prisma:generate
+      - run: pnpm run format:check
+      - run: pnpm run lint
+      - run: pnpm run typecheck
+      # Jest enforces the 80% backend coverage threshold and fails the job below it.
+      - run: pnpm run test:coverage
+      - name: Build
+        run: pnpm run build
+        env:
+          # Placeholder so the static export compiles; Cloudflare Pages sets the real URL.
+          NEXT_PUBLIC_API_URL: https://api.example.invalid
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: api-coverage
+          path: apps/api/coverage/lcov-report
+          retention-days: 7
+
+  terraform:
+    name: Terraform fmt, validate, test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false -lockfile=readonly
+      - run: terraform validate
+      # Offline plan assertions against a mocked AWS provider: no credentials needed.
+      - run: terraform test
+
+  docker:
+    name: Build Lambda image
+    # Native arm64 runner: the Lambda runs on Graviton. If arm64 runners are not
+    # available for this repository, use ubuntu-24.04 with docker/setup-qemu-action.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image (not pushed)
+        run: >
+          docker buildx build
+          --platform linux/arm64
+          --provenance=false --sbom=false
+          --file apps/api/Dockerfile
+          --tag task-platform-api:${{ github.sha }}
+          --load .
+      - name: Smoke test with the Lambda Runtime Interface Emulator
+        run: |
+          docker run -d --name api -p 9000:8080 \
+            -e DATABASE_URL='mongodb://127.0.0.1:1/smoke?serverSelectionTimeoutMS=1000' \
+            task-platform-api:${{ github.sha }}
+          sleep 3
+          # shellcheck disable=SC2016 # $default is a literal value in the event JSON
+          event='{"version":"2.0","rawPath":"/health","rawQueryString":"","headers":{"host":"local"},"requestContext":{"http":{"method":"GET","path":"/health","sourceIp":"127.0.0.1"},"requestId":"ci","stage":"$default"},"isBase64Encoded":false}'
+          response=$(curl -sf -XPOST localhost:9000/2015-03-31/functions/function/invocations -d "$event")
+          echo "$response"
+          echo "$response" | jq -e '.statusCode == 200 and (.body | fromjson | .status == "ok")'
+      - if: failure()
+        run: docker logs api || true
+
+  deploy:
+    name: Deploy API to Lambda
+    needs: [verify, terraform, docker]
+    # Only trusted code on main deploys. Pull requests (including forks) never reach
+    # this job, and the IAM trust policy only accepts the "production" environment.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # OIDC token for AWS; no long-lived keys
+    env:
+      FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check deployment configuration
+        run: |
+          for name in FUNCTION_NAME ECR_REPOSITORY; do
+            if [ -z "${!name}" ]; then echo "::error::Missing environment variable $name (set it in the GitHub 'production' environment)"; exit 1; fi
+          done
+          if [ -z "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ]; then echo "::error::Missing AWS_DEPLOY_ROLE_ARN"; exit 1; fi
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-${{ github.run_id }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and push image tagged with the commit SHA
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          image="$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          # Lambda rejects multi-manifest images, so provenance/SBOM attestations are disabled.
+          docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
+            --file apps/api/Dockerfile --tag "$image" --push .
+          echo "IMAGE_URI=$image" >> "$GITHUB_ENV"
+      - name: Update Lambda function
+        run: |
+          previous=$(aws lambda get-function --function-name "$FUNCTION_NAME" --query 'Code.ImageUri' --output text)
+          echo "PREVIOUS_IMAGE_URI=$previous" >> "$GITHUB_ENV"
+          aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$IMAGE_URI" > /dev/null
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
+      - name: Post-deployment health check
+        run: |
+          url=$(aws lambda get-function-url-config --function-name "$FUNCTION_NAME" --query FunctionUrl --output text)
+          for attempt in 1 2 3 4 5; do
+            if body=$(curl -sf --max-time 15 "${url%/}/health") && echo "$body" | jq -e '.status == "ok"' > /dev/null; then
+              echo "Healthy: $body"; exit 0
+            fi
+            echo "Attempt $attempt failed, retrying..."; sleep 5
+          done
+          echo "::error::Health check failed after deployment"; exit 1
+      - name: Roll back to the previous image
+        if: failure() && env.PREVIOUS_IMAGE_URI != ''
+        run: |
+          echo "::warning::Rolling back to $PREVIOUS_IMAGE_URI"
+          aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$PREVIOUS_IMAGE_URI" > /dev/null
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"

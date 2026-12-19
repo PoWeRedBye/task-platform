@@ -1,0 +1,116 @@
+variable "aws_region" {
+  description = "AWS region for all resources."
+  type        = string
+  default     = "eu-west-1"
+}
+
+variable "project_name" {
+  description = "Prefix for resource names."
+  type        = string
+  default     = "task-platform"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{2,30}$", var.project_name))
+    error_message = "project_name must be 3-31 lowercase letters, digits or hyphens."
+  }
+}
+
+variable "environment" {
+  description = "Environment name, used in resource names and tags."
+  type        = string
+  default     = "prod"
+}
+
+variable "image_tag" {
+  description = "Image tag (git commit SHA) to create the function with. After creation, CI updates the image and Terraform ignores drift on it."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]{1,128}$", var.image_tag)) && var.image_tag != "latest"
+    error_message = "image_tag must be an immutable tag such as a commit SHA, not \"latest\"."
+  }
+}
+
+variable "database_url" {
+  description = "MongoDB Atlas connection string. Pass via TF_VAR_database_url; never commit it."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^mongodb(\\+srv)?://", var.database_url))
+    error_message = "database_url must be a mongodb:// or mongodb+srv:// connection string."
+  }
+}
+
+variable "cors_allowed_origins" {
+  description = "Browser origins allowed to call the API (e.g. the Cloudflare Pages URL)."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.cors_allowed_origins) > 0 && alltrue([for o in var.cors_allowed_origins : can(regex("^https?://[^/*]+$", o))])
+    error_message = "cors_allowed_origins must be explicit origins like https://example.pages.dev (no paths, no wildcards)."
+  }
+}
+
+variable "lambda_memory_mb" {
+  description = "Lambda memory (MB). CPU scales with memory; 512 MB keeps cold starts reasonable at low cost."
+  type        = number
+  default     = 512
+}
+
+variable "lambda_timeout_seconds" {
+  description = "Lambda timeout. Must exceed the MongoDB serverSelectionTimeoutMS in DATABASE_URL."
+  type        = number
+  default     = 10
+}
+
+variable "lambda_reserved_concurrency" {
+  description = <<-EOT
+    Hard cap on concurrent executions: bounds cost and Atlas M0 connections if the
+    public URL is abused. Set to null on accounts whose total concurrency quota is 10
+    (common for new accounts): AWS requires 10 unreserved, so any reservation fails there.
+  EOT
+  type        = number
+  default     = 5
+  nullable    = true
+}
+
+variable "log_retention_days" {
+  description = "CloudWatch log retention for the function."
+  type        = number
+  default     = 7
+}
+
+variable "ecr_images_to_keep" {
+  description = "Number of most recent images kept in ECR (older ones are expired to limit storage cost)."
+  type        = number
+  default     = 10
+}
+
+variable "github_repository" {
+  description = "GitHub repository allowed to deploy, as owner/name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", var.github_repository))
+    error_message = "github_repository must look like owner/name."
+  }
+}
+
+variable "github_deploy_environment" {
+  description = "GitHub Actions environment the deploy job runs in. Only jobs in this environment can assume the deploy role."
+  type        = string
+  default     = "production"
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the GitHub OIDC identity provider. Set false if the account already has one (only one per URL is allowed)."
+  type        = bool
+  default     = true
+}
+
+variable "budget_alert_email" {
+  description = "Email for AWS Budgets alerts at $1/$5/$10. Empty disables the budget. Budgets notify; they do not cap spend."
+  type        = string
+  default     = ""
+}

@@ -1,0 +1,24 @@
+// MongoDB schema. Synchronised with `prisma db push` (Prisma Migrate is not used with MongoDB).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+  // Lambda runs Amazon Linux 2023 on arm64 (Graviton). "native" covers local dev and CI.
+  binaryTargets = ["native", "linux-arm64-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model Task {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  title     String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("tasks")
+}

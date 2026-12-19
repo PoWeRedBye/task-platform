@@ -1,0 +1,88 @@
+import { jest } from '@jest/globals';
+import type { Context, LambdaFunctionURLEvent, LambdaFunctionURLResult } from 'aws-lambda';
+
+type LambdaFunctionURLResultObject = Exclude<LambdaFunctionURLResult, string>;
+
+import { handler, resetForTests } from './lambda.js';
+
+function functionUrlEvent(method: string, path: string, body?: unknown): LambdaFunctionURLEvent {
+  return {
+    version: '2.0',
+    routeKey: '$default',
+    rawPath: path,
+    rawQueryString: '',
+    headers: { 'content-type': 'application/json', host: 'example.lambda-url.eu-west-1.on.aws' },
+    requestContext: {
+      accountId: 'anonymous',
+      apiId: 'example',
+      domainName: 'example.lambda-url.eu-west-1.on.aws',
+      domainPrefix: 'example',
+      http: { method, path, protocol: 'HTTP/1.1', sourceIp: '203.0.113.1', userAgent: 'jest' },
+      requestId: 'req-1',
+      routeKey: '$default',
+      stage: '$default',
+      time: '19/Dec/2026:00:00:00 +0000',
+      timeEpoch: 1_797_638_400_000,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    isBase64Encoded: false,
+  };
+}
+
+const context = {
+  awsRequestId: 'req-1',
+  getRemainingTimeInMillis: () => 10_000,
+} as unknown as Context;
+
+async function invoke(event: LambdaFunctionURLEvent): Promise<LambdaFunctionURLResultObject> {
+  const result = await handler(event, context);
+  if (typeof result === 'string') throw new Error('expected a structured Function URL response');
+  return result;
+}
+
+describe('Lambda handler (Function URL events)', () => {
+  const originalUrl = process.env.DATABASE_URL;
+  let stdout: jest.SpiedFunction<typeof process.stdout.write>;
+
+  beforeEach(() => {
+    resetForTests();
+    stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+  });
+
+  afterEach(() => {
+    process.env.DATABASE_URL = originalUrl;
+    stdout.mockRestore();
+  });
+
+  it('serves GET /health through the Nest app', async () => {
+    const result = await invoke(functionUrlEvent('GET', '/health'));
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(String(result.body))).toEqual({
+      status: 'ok',
+      uptime: expect.any(Number) as unknown,
+    });
+  });
+
+  it('applies request validation without touching the database', async () => {
+    const result = await invoke(functionUrlEvent('POST', '/tasks', { title: '' }));
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(String(result.body))).toMatchObject({ message: 'Validation failed' });
+  });
+
+  it('reuses the initialised app across warm invocations', async () => {
+    await invoke(functionUrlEvent('GET', '/health'));
+    process.env.DATABASE_URL = 'not-a-mongo-url';
+    // Would fail if the app were rebuilt with the new (invalid) configuration.
+    const result = await invoke(functionUrlEvent('GET', '/health'));
+    expect(result.statusCode).toBe(200);
+  });
+
+  it('fails the invocation on invalid configuration and retries bootstrap next time', async () => {
+    process.env.DATABASE_URL = 'not-a-mongo-url';
+    await expect(invoke(functionUrlEvent('GET', '/health'))).rejects.toThrow(/DATABASE_URL/);
+
+    process.env.DATABASE_URL = originalUrl;
+    const result = await invoke(functionUrlEvent('GET', '/health'));
+    expect(result.statusCode).toBe(200);
+  });
+});

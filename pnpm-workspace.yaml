@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm blocks dependency install scripts by default. Each package that wants to
+# run one is listed explicitly: true = allowed, false = denied (not needed).
+allowBuilds:
+  '@parcel/watcher': false # optional native file watcher for jest-haste-map; prebuilt binary is enough
+  '@prisma/engines': true # downloads the schema engine used by `prisma db push`
+  prisma: true
+  '@prisma/client': false # its postinstall only runs `prisma generate`; we generate explicitly in build/test scripts

@@ -1,0 +1,42 @@
+# Local development dependencies. Production uses MongoDB Atlas.
+# Prisma requires MongoDB to run as a replica set, so a single-node set is
+# initialised by the healthcheck on first start.
+services:
+  mongo:
+    image: mongo:8.0
+    command: ['--replSet', 'rs0', '--bind_ip_all', '--port', '27017']
+    ports:
+      - '127.0.0.1:27017:27017'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+
+  # Lambda container image served through the Lambda Runtime Interface Emulator
+  # bundled in the AWS base image. Start with: make docker-run
+  api-lambda:
+    profiles: ['lambda']
+    image: task-platform-api:local
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: mongodb://host.docker.internal:27017/task-platform?replicaSet=rs0&directConnection=true
+      LOG_LEVEL: info
+    ports:
+      - '127.0.0.1:9000:8080'
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+volumes:
+  mongo-data:

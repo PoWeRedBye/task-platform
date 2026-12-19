@@ -1,0 +1,17 @@
+# Only the API, the shared package and workspace manifests are needed in the image build.
+**/node_modules
+**/dist
+**/coverage
+**/.next
+**/out
+**/.env
+**/.env.*
+apps/api/src/generated
+apps/web
+infrastructure
+.github
+.git
+.idea
+.vscode
+**/*.md
+**/*.tsbuildinfo

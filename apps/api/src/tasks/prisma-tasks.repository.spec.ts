@@ -1,0 +1,95 @@
+import { jest } from '@jest/globals';
+
+import { DatabaseUnavailableError } from '../common/errors.js';
+import { Prisma } from '../generated/prisma/client.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
+import { isConnectivityError, PrismaTasksRepository } from './prisma-tasks.repository.js';
+
+const row = {
+  id: '65f000000000000000000001',
+  title: 'Persisted',
+  createdAt: new Date('2026-01-01T00:00:00Z'),
+};
+
+function setup() {
+  const task = {
+    findMany: jest.fn<() => Promise<unknown>>(),
+    create: jest.fn<() => Promise<unknown>>(),
+  };
+  const prisma = { task } as unknown as PrismaService;
+  return { task, repository: new PrismaTasksRepository(prisma) };
+}
+
+function knownError(code: string, message = 'failure'): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: 'test' });
+}
+
+describe('PrismaTasksRepository', () => {
+  it('queries newest tasks first with a limit and explicit field selection', async () => {
+    const { task, repository } = setup();
+    task.findMany.mockResolvedValue([row]);
+
+    await expect(repository.findMany(10)).resolves.toEqual([row]);
+    expect(task.findMany).toHaveBeenCalledWith({
+      select: { id: true, title: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+    });
+  });
+
+  it('creates a task with only the title', async () => {
+    const { task, repository } = setup();
+    task.create.mockResolvedValue(row);
+
+    await expect(repository.create({ title: 'Persisted' })).resolves.toEqual(row);
+    expect(task.create).toHaveBeenCalledWith({
+      data: { title: 'Persisted' },
+      select: { id: true, title: true, createdAt: true },
+    });
+  });
+
+  it('translates connectivity failures into DatabaseUnavailableError', async () => {
+    const { task, repository } = setup();
+    const cause = new Prisma.PrismaClientInitializationError('cannot connect', 'test');
+    task.findMany.mockRejectedValue(cause);
+
+    await expect(repository.findMany(1)).rejects.toBeInstanceOf(DatabaseUnavailableError);
+    await expect(repository.findMany(1)).rejects.toMatchObject({ cause });
+  });
+
+  it('rethrows other errors unchanged', async () => {
+    const { task, repository } = setup();
+    const error = knownError('P2002', 'Unique constraint failed');
+    task.create.mockRejectedValue(error);
+    await expect(repository.create({ title: 'x' })).rejects.toBe(error);
+  });
+});
+
+describe('isConnectivityError', () => {
+  it.each([
+    ['initialization error', new Prisma.PrismaClientInitializationError('x', 'test')],
+    ['P1001 cannot reach server', knownError('P1001')],
+    ['P1017 server closed connection', knownError('P1017')],
+    [
+      'Mongo server selection timeout',
+      knownError(
+        'P2010',
+        'Raw query failed. Message: `Kind: Server selection timeout: No available servers`',
+      ),
+    ],
+  ])('is true for %s', (_label, error) => {
+    expect(isConnectivityError(error)).toBe(true);
+  });
+
+  it.each([
+    [
+      'P2010 unrelated raw query failure',
+      knownError('P2010', 'Raw query failed. Message: `Kind: Command failed`'),
+    ],
+    ['unique constraint violation', knownError('P2002')],
+    ['plain error', new Error('Server selection timeout')],
+    ['non-error value', 'oops'],
+  ])('is false for %s', (_label, error) => {
+    expect(isConnectivityError(error)).toBe(false);
+  });
+});

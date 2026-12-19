@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars (gitignored) and adjust.
+# Secrets are NOT set here: export TF_VAR_database_url instead.
+aws_region           = "eu-west-1"
+project_name         = "task-platform"
+environment          = "prod"
+image_tag            = "replace-with-commit-sha"
+cors_allowed_origins = ["https://task-platform.pages.dev"]
+github_repository    = "your-org/task-platform"
+
+# Set to null if `aws lambda get-account-settings` shows ConcurrentExecutions = 10.
+lambda_reserved_concurrency = 5
+
+# Optional: email for $1 / $5 / $10 budget alerts.
+budget_alert_email = ""
+
+# Set false if the account already has a token.actions.githubusercontent.com OIDC provider.
+create_github_oidc_provider = true
