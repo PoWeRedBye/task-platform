@@ -57,6 +57,10 @@ run "defaults_are_low_cost_and_locked_down" {
     error_message = "Log retention must be short to limit storage cost."
   }
   assert {
+    condition     = aws_lambda_function_url.api.cors[0].allow_methods == toset(["GET", "POST", "DELETE"])
+    error_message = "CORS must allow exactly the methods the API serves."
+  }
+  assert {
     condition     = aws_lambda_function_url.api.cors[0].allow_origins == toset(["https://task-platform.pages.dev"])
     error_message = "CORS must only allow the configured frontend origin."
   }

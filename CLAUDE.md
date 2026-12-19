@@ -9,15 +9,20 @@ MongoDB Atlas M0 through Prisma, Next.js static frontend on Cloudflare Pages. Ta
 - TypeScript **6.0** — not 7.x: Nest CLI and ts-jest do not support the TS 7 native compiler yet.
 - NestJS **12 is ESM-only**: `apps/api` is `"type": "module"`, imports use `.js` suffixes, Jest runs with `--experimental-vm-modules`; in ESM tests import `jest` from `@jest/globals`.
 - Prisma **6.19** — not 7.x: Prisma 7 requires a driver adapter and has none for MongoDB (verified: `generate` passes, every query fails). Generator `prisma-client` → `apps/api/src/generated/prisma` (gitignored). Schema sync with `prisma db push`; no Prisma Migrate.
-- zod 4 schemas in `packages/shared` are the single source of request validation (API pipe + web form).
+- API contract like rs20: `class-validator` + `@nestjs/swagger` DTO classes in `apps/api/src/dto/{request,response}` → OpenAPI → `openapi-typescript` → `libs/api-types-generator` (generated files are committed) → web uses `openapi-fetch`. After changing DTOs or controllers run `make api-types`; CI fails on stale types. zod is used only for env config (`env-config.ts`).
 - Next.js 16 App Router with `output: 'export'`. No server features (no route handlers, server actions, ISR, `next/image` optimisation).
 
 ## Layout
 
 ```
-apps/api        NestJS API. main.ts = local HTTP server, lambda.ts = Lambda handler, create-app.ts = shared setup
+apps/api        NestJS API. main.ts = local HTTP server, lambda.ts = Lambda handler, create-app.ts = shared setup.
+                Layer-first: src/{controllers,services,repository,interfaces,dto/response} with index.ts barrels, one module
+                (app.module.ts), env-config.ts, src/common/{errors,filters,logging,middleware,pipes}, src/database (Prisma).
+                One folder per layer even for a single file; specs next to the file; tests in test/e2e and test/support.
 apps/web        Next.js static UI (components/, hooks/, lib/api-client.ts)
-packages/shared Contracts: zod schemas + DTO/error types. Keep it to things both apps use.
+libs/api-types-generator  generated OpenAPI JSON + types (+ TASK_TITLE_MAX_LENGTH read from it). Never edit generated files.
+libs/tsconfig            tsconfig presets (base, backend, library, next); apps `extends` them
+libs/eslint-config       ESLint base/next-js + Prettier config (import sorting); each package has a thin eslint.config.js
 infrastructure/terraform  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, optional budget
 .github/workflows/ci.yml  verify → terraform → docker → deploy (main only)
 ```
@@ -26,7 +31,8 @@ infrastructure/terraform  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, opt
 
 Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
-- `make install` · `make dev` (Mongo in Docker + API :3000 + web :3001)
+- `make install` · `make dev` (API :3000 + web :3001 against Atlas from `apps/api/.env`) · `make dev-local` (Mongo in Docker)
+- `make api-types` — regenerate `libs/api-types-generator` after API DTO/controller changes (`make api-types-check` = CI drift check). Swagger UI: http://localhost:3000/docs (local only).
 - `make verify` — format check, lint, typecheck, tests + coverage, build, Terraform validate/test. Run before finishing any change.
 - Single package: `pnpm --filter @task-platform/api test`, `... lint`, `... typecheck`
 - `make docker-build` / `make docker-run` / `make lambda-invoke URL_PATH=/tasks` — Lambda image under RIE.
@@ -34,9 +40,10 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 ## Architecture rules
 
+- New code goes into the matching layer folder (export it from that folder's `index.ts`) and is registered in `app.module.ts`. Do not add feature modules unless the service grows a second domain.
 - Controllers: HTTP only. `TasksService`: business logic. Persistence only via the `TasksRepository` abstract class (also the DI token); `PrismaTasksRepository` is the only Prisma user besides `PrismaService`.
 - Map DB connectivity failures to `DatabaseUnavailableError` (→ 503). Mongo outages arrive as P2010 "Server selection timeout", not P1001.
-- All error bodies follow `ApiErrorResponse` from shared; `AllExceptionsFilter` hides 5xx details.
+- All error bodies follow `ApiErrorResponseDto`; validation errors come from `AppValidationPipe` (`issues[{path,message}]`, one per field); `AllExceptionsFilter` hides 5xx details.
 - Logging: `JsonLogger` (one JSON line to stdout). Never log bodies, headers, query strings, or connection strings.
 - CORS: in AWS it is set **only** on the Function URL (Terraform). `main.ts` enables it for local dev only. Never add it in `create-app.ts`/`lambda.ts` (duplicate headers break browsers).
 - Lambda: the Nest app and Prisma client are created once per execution environment (`getServer()` in lambda.ts); Prisma connects lazily.
@@ -44,7 +51,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 ## Testing
 
 - Backend coverage threshold 80% (statements/branches/functions/lines) enforced in `apps/api/jest.config.mjs`. Do not lower it or add exclusions to pass; only generated code and `main.ts` are excluded.
-- Unit tests never need MongoDB: mock `TasksRepository` / Prisma delegates; HTTP tests use `test/fakes.ts` `InMemoryTasksRepository`.
+- Unit tests never need MongoDB: mock `TasksRepository` / Prisma delegates; HTTP tests use `test/support/fakes.ts` `InMemoryTasksRepository`.
 - No `any`, no disabled tests, no broad `eslint-disable`.
 
 ## Infrastructure and safety (require explicit user approval)

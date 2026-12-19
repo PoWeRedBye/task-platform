@@ -1,16 +1,14 @@
 'use client';
 
-import {
-  createTaskSchema,
-  type CreateTaskInput,
-  TASK_TITLE_MAX_LENGTH,
-} from '@task-platform/shared';
 import { type FormEvent, useId, useState } from 'react';
 
+import { type CreateTaskRequest, TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
+
 import { ApiError } from '@/lib/api-client';
+import { checkTaskTitle } from '@/lib/task-title';
 
 interface TaskFormProps {
-  onCreate: (input: CreateTaskInput) => Promise<unknown>;
+  onCreate: (input: CreateTaskRequest) => Promise<unknown>;
 }
 
 export function TaskForm({ onCreate }: TaskFormProps) {
@@ -22,17 +20,17 @@ export function TaskForm({ onCreate }: TaskFormProps) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    // Same schema as the API, so client and server agree on what is valid.
-    const parsed = createTaskSchema.safeParse({ title });
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Invalid title');
+    // Mirrors the API rules for instant feedback; the API still validates.
+    const checked = checkTaskTitle(title);
+    if (!checked.ok) {
+      setError(checked.error);
       return;
     }
 
     setSubmitting(true);
     setError(null);
     try {
-      await onCreate(parsed.data);
+      await onCreate({ title: checked.title });
       setTitle('');
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : 'Could not create the task.');

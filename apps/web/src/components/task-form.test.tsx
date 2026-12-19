@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { TASK_TITLE_MAX_LENGTH } from '@task-platform/shared';
+
+import { TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
 
 import { ApiError } from '@/lib/api-client';
 
@@ -30,7 +31,7 @@ describe('TaskForm', () => {
     expect(screen.getByLabelText('New task')).toHaveAttribute('aria-invalid', 'true');
   });
 
-  it('blocks titles longer than the shared limit', async () => {
+  it('blocks titles longer than the API limit', async () => {
     const onCreate = jest.fn();
     render(<TaskForm onCreate={onCreate} />);
 

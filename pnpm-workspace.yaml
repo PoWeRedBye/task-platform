@@ -1,6 +1,6 @@
 packages:
   - apps/*
-  - packages/*
+  - libs/*
 
 # pnpm blocks dependency install scripts by default. Each package that wants to
 # run one is listed explicitly: true = allowed, false = denied (not needed).
@@ -9,3 +9,4 @@ allowBuilds:
   '@prisma/engines': true # downloads the schema engine used by `prisma db push`
   prisma: true
   '@prisma/client': false # its postinstall only runs `prisma generate`; we generate explicitly in build/test scripts
+  '@scarf/scarf': false # usage telemetry in swagger-ui-dist; not needed

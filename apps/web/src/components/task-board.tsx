@@ -5,11 +5,11 @@ import { TaskForm } from '@/components/task-form';
 import { TaskList } from '@/components/task-list';
 import { useHealth } from '@/hooks/use-health';
 import { useTasks } from '@/hooks/use-tasks';
-import { apiClient, type ApiClient } from '@/lib/api-client';
+import { type ApiClient, apiClient } from '@/lib/api-client';
 
 export function TaskBoard({ client = apiClient }: { client?: ApiClient }) {
   const health = useHealth(client);
-  const { tasks, state, error, reload, createTask } = useTasks(client);
+  const { tasks, state, error, reload, createTask, deleteTask } = useTasks(client);
 
   return (
     <main className="page">
@@ -24,7 +24,13 @@ export function TaskBoard({ client = apiClient }: { client?: ApiClient }) {
         <h2 id="task-list-heading" className="card__title">
           All tasks{state === 'ready' && tasks.length > 0 ? ` (${tasks.length})` : ''}
         </h2>
-        <TaskList tasks={tasks} state={state} error={error} onRetry={reload} />
+        <TaskList
+          tasks={tasks}
+          state={state}
+          error={error}
+          onRetry={reload}
+          onDelete={deleteTask}
+        />
       </section>
     </main>
   );

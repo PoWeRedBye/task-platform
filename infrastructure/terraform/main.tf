@@ -166,7 +166,7 @@ resource "aws_lambda_function_url" "api" {
   # in Lambda: duplicated Access-Control-* headers are rejected by browsers.
   cors {
     allow_origins = var.cors_allowed_origins
-    allow_methods = ["GET", "POST"]
+    allow_methods = ["GET", "POST", "DELETE"]
     allow_headers = ["content-type"]
     max_age       = 3600
   }

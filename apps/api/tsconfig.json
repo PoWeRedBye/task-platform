@@ -1,11 +1,8 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "@task-platform/tsconfig/tsconfig.backend.json",
   "compilerOptions": {
     "rootDir": ".",
     "outDir": "./dist",
-    "experimentalDecorators": true,
-    "emitDecoratorMetadata": true,
-    "declaration": false,
     "types": ["node", "jest"]
   },
   "include": ["src", "test"]

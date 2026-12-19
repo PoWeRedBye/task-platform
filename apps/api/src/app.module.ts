@@ -1,9 +1,11 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 
-import { JsonLogger } from './common/json-logger.js';
-import { APP_CONFIG, type AppConfig } from './config/app-config.js';
-import { HealthController } from './health/health.controller.js';
-import { TasksModule } from './tasks/tasks.module.js';
+import { JsonLogger } from './common/logging/json-logger.js';
+import { HealthController, TasksController } from './controllers/index.js';
+import { PrismaModule } from './database/prisma.module.js';
+import { APP_CONFIG, type AppConfig } from './env-config.js';
+import { PrismaTasksRepository, TasksRepository } from './repository/index.js';
+import { TasksService } from './services/index.js';
 
 @Module({})
 export class AppModule {
@@ -12,11 +14,14 @@ export class AppModule {
     return {
       module: AppModule,
       global: true,
-      imports: [TasksModule],
-      controllers: [HealthController],
+      imports: [PrismaModule],
+      controllers: [HealthController, TasksController],
       providers: [
         { provide: APP_CONFIG, useValue: config },
         { provide: JsonLogger, useValue: logger },
+        TasksService,
+        // The abstract class is the DI token; swap the implementation here (tests use an in-memory one).
+        { provide: TasksRepository, useClass: PrismaTasksRepository },
       ],
       exports: [APP_CONFIG, JsonLogger],
     };

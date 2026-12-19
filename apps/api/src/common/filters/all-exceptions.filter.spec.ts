@@ -1,0 +1,128 @@
+import { jest } from '@jest/globals';
+import {
+  type ArgumentsHost,
+  BadRequestException,
+  HttpException,
+  NotFoundException,
+} from '@nestjs/common';
+
+import { captureLogs } from '../../../test/support/fakes.js';
+import { DatabaseUnavailableError } from '../errors/database-unavailable.error.js';
+import { JsonLogger } from '../logging/json-logger.js';
+import { AllExceptionsFilter } from './all-exceptions.filter.js';
+
+function createHost() {
+  const json = jest.fn();
+  const status = jest.fn(() => ({ json }));
+  const host = {
+    switchToHttp: () => ({
+      getResponse: () => ({ status }),
+      getRequest: () => ({ method: 'POST', path: '/tasks' }),
+    }),
+  } as unknown as ArgumentsHost;
+  return { host, status, json };
+}
+
+describe('AllExceptionsFilter', () => {
+  function setup() {
+    const logs = captureLogs();
+    const filter = new AllExceptionsFilter(new JsonLogger('debug', logs.write));
+    return { filter, logs };
+  }
+
+  it('passes through bodies that already follow the API error contract', () => {
+    const { filter, logs } = setup();
+    const { host, status, json } = createHost();
+    const body = {
+      statusCode: 400,
+      error: 'Bad Request',
+      message: 'Validation failed',
+      issues: [],
+    };
+
+    filter.catch(new BadRequestException(body), host);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith(body);
+    expect(logs.lines).toHaveLength(0);
+  });
+
+  it('normalises framework HttpExceptions', () => {
+    const { filter } = setup();
+    const { host, json } = createHost();
+    filter.catch(new NotFoundException(), host);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 404,
+      error: 'Not Found',
+      message: 'Not Found',
+    });
+  });
+
+  it('uses string payloads of HttpExceptions as the message', () => {
+    const { filter } = setup();
+    const { host, json } = createHost();
+    filter.catch(new HttpException('Too many', 429), host);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 429,
+      error: 'Too Many Requests',
+      message: 'Too many',
+    });
+  });
+
+  it('hides messages of 5xx HttpExceptions', () => {
+    const { filter } = setup();
+    const { host, json } = createHost();
+    filter.catch(new HttpException({ secret: 'internal detail' }, 502), host);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 502,
+      error: 'Bad Gateway',
+      message: 'Internal server error',
+    });
+  });
+
+  it('maps DatabaseUnavailableError to 503 and logs the cause server-side only', () => {
+    const { filter, logs } = setup();
+    const { host, status, json } = createHost();
+
+    filter.catch(
+      new DatabaseUnavailableError({ cause: new Error('Server selection timeout') }),
+      host,
+    );
+
+    expect(status).toHaveBeenCalledWith(503);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 503,
+      error: 'Service Unavailable',
+      message: 'Service temporarily unavailable',
+    });
+    expect(logs.lines[0]).toMatchObject({
+      level: 'error',
+      method: 'POST',
+      path: '/tasks',
+      statusCode: 503,
+      cause: 'Server selection timeout',
+    });
+  });
+
+  it('returns a generic 500 for unexpected errors without leaking details', () => {
+    const { filter, logs } = setup();
+    const { host, json } = createHost();
+
+    filter.catch(new Error('connection string mongodb://user:pw@host is wrong'), host);
+
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 500,
+      error: 'Internal Server Error',
+      message: 'Internal server error',
+    });
+    expect(logs.lines[0]).toMatchObject({ level: 'error', statusCode: 500 });
+  });
+
+  it('handles non-Error throwables', () => {
+    const { filter, logs } = setup();
+    const { host, status } = createHost();
+    filter.catch('string thrown', host);
+    expect(status).toHaveBeenCalledWith(500);
+    expect(logs.lines[0]).toMatchObject({ message: 'string thrown' });
+  });
+});

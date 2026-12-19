@@ -1,0 +1,9 @@
+{
+  "extends": "@task-platform/tsconfig/tsconfig.library.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist",
+    "types": []
+  },
+  "include": ["src", "openapi/*.json"]
+}

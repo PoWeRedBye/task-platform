@@ -14,6 +14,8 @@ TF_PLAN     := plan.tfplan
 IMAGE       ?= task-platform-api:local
 GIT_SHA     := $(shell git rev-parse HEAD 2>/dev/null || echo unknown)
 TF_OUTPUT    = terraform -chdir=$(TF_DIR) output -raw
+# MongoDB from docker-compose. A DATABASE_URL already in the environment wins over apps/api/.env.
+LOCAL_DATABASE_URL := mongodb://localhost:27017/task-platform?replicaSet=rs0&directConnection=true&serverSelectionTimeoutMS=5000&connectTimeoutMS=5000
 
 export AWS_REGION AWS_PROFILE
 
@@ -24,9 +26,9 @@ help: ## Show available targets
 ##@ Local development
 
 .PHONY: install
-install: ## Install dependencies, build the shared package, generate the Prisma client
+install: ## Install dependencies, build the generated API types, generate the Prisma client
 	pnpm install --frozen-lockfile
-	pnpm --filter @task-platform/shared build
+	pnpm --filter @task-platform/api-types-generator build
 	pnpm --filter @task-platform/api prisma:generate
 	@test -f apps/api/.env || cp apps/api/.env.example apps/api/.env
 	@test -f apps/web/.env.local || cp apps/web/.env.example apps/web/.env.local
@@ -44,9 +46,30 @@ db-push: ## Sync the Prisma schema (indexes) to DATABASE_URL from apps/api/.env
 	pnpm --filter @task-platform/api db:push
 
 .PHONY: dev
-dev: db-up ## Run API (http://localhost:3000) and web (http://localhost:3001) with hot reload
-	pnpm --filter @task-platform/shared build
+dev: ## Run API (:3000) and web (:3001) with hot reload against the Atlas database from apps/api/.env
+	pnpm --filter @task-platform/api-types-generator build
 	pnpm run dev
+
+.PHONY: dev-local
+dev-local: db-up ## Same as dev, but against MongoDB in Docker (offline work; overrides DATABASE_URL)
+	pnpm --filter @task-platform/api-types-generator build
+	DATABASE_URL='$(LOCAL_DATABASE_URL)' pnpm run dev
+
+.PHONY: db-push-local
+db-push-local: db-up ## Sync the Prisma schema to the local Docker MongoDB
+	DATABASE_URL='$(LOCAL_DATABASE_URL)' pnpm --filter @task-platform/api db:push
+
+##@ API contract
+
+.PHONY: api-types
+api-types: ## Regenerate OpenAPI + client types in libs/api-types-generator after changing API DTOs/controllers
+	pnpm --filter @task-platform/api-types-generator generate
+	pnpm --filter @task-platform/api-types-generator build
+
+.PHONY: api-types-check
+api-types-check: ## Fail if the committed API types are out of date with the API code
+	pnpm --filter @task-platform/api-types-generator generate
+	git diff --exit-code -- libs/api-types-generator/openapi libs/api-types-generator/src
 
 ##@ Quality
 

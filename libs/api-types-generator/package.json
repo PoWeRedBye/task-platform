@@ -1,0 +1,29 @@
+{
+  "name": "@task-platform/api-types-generator",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TypeScript types generated from the API's OpenAPI document, plus contract constants.",
+  "type": "module",
+  "main": "./dist/src/index.js",
+  "types": "./dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "default": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "generate": "pnpm --filter @task-platform/api openapi:export && openapi-typescript openapi/task-platform-api.json -o src/task-platform-open-api-schema.ts --enum && prettier --write openapi src",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@task-platform/eslint-config": "workspace:*",
+    "@task-platform/tsconfig": "workspace:*",
+    "openapi-typescript": "7.13.0"
+  }
+}

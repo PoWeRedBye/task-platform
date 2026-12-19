@@ -1,8 +1,9 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { TaskDto } from '@task-platform/shared';
 
-import { ApiError, type ApiClient } from '@/lib/api-client';
+import type { TaskDto } from '@task-platform/api-types-generator';
+
+import { type ApiClient, ApiError } from '@/lib/api-client';
 
 import { TaskBoard } from './task-board';
 
@@ -17,6 +18,7 @@ function fakeClient(overrides: Partial<ApiClient> = {}): jest.Mocked<ApiClient> 
     getHealth: jest.fn().mockResolvedValue({ status: 'ok', uptime: 1 }),
     listTasks: jest.fn().mockResolvedValue([]),
     createTask: jest.fn(),
+    deleteTask: jest.fn(),
     ...overrides,
   } as jest.Mocked<ApiClient>;
 }
@@ -86,5 +88,50 @@ describe('TaskBoard', () => {
       />,
     );
     expect(await screen.findByText('API unreachable')).toBeInTheDocument();
+  });
+
+  it('removes a task after a successful delete', async () => {
+    const client = fakeClient({
+      listTasks: jest.fn().mockResolvedValue([task('1', 'Keep'), task('2', 'Remove')]),
+      deleteTask: jest.fn().mockResolvedValue(undefined),
+    });
+    render(<TaskBoard client={client} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete task "Remove"' }));
+
+    expect(client.deleteTask).toHaveBeenCalledWith('2');
+    await waitFor(() => expect(screen.queryByText('Remove')).not.toBeInTheDocument());
+    expect(screen.getByText('Keep')).toBeInTheDocument();
+  });
+
+  it('treats 404 on delete as already deleted', async () => {
+    const client = fakeClient({
+      listTasks: jest.fn().mockResolvedValue([task('1', 'Gone')]),
+      deleteTask: jest.fn().mockRejectedValue(new ApiError('Task not found', 404)),
+    });
+    render(<TaskBoard client={client} />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete task "Gone"' }));
+
+    expect(await screen.findByText('No tasks yet')).toBeInTheDocument();
+  });
+
+  it('keeps the task and shows an error when delete fails', async () => {
+    const client = fakeClient({
+      listTasks: jest.fn().mockResolvedValue([task('1', 'Stays')]),
+      deleteTask: jest
+        .fn()
+        .mockRejectedValue(
+          new ApiError('The server had a problem. Please try again shortly.', 503),
+        ),
+    });
+    render(<TaskBoard client={client} />);
+
+    const button = await screen.findByRole('button', { name: 'Delete task "Stays"' });
+    await userEvent.click(button);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server had a problem');
+    expect(screen.getByText('Stays')).toBeInTheDocument();
+    expect(button).toBeEnabled();
   });
 });

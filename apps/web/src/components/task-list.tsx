@@ -1,5 +1,6 @@
-import type { TaskDto } from '@task-platform/shared';
+import type { TaskDto } from '@task-platform/api-types-generator';
 
+import { TaskItem } from '@/components/task-item';
 import type { LoadState } from '@/hooks/use-tasks';
 
 interface TaskListProps {
@@ -7,14 +8,10 @@ interface TaskListProps {
   state: LoadState;
   error: string | null;
   onRetry: () => void;
+  onDelete: (id: string) => Promise<void>;
 }
 
-const dateFormatter = new Intl.DateTimeFormat(undefined, {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
-
-export function TaskList({ tasks, state, error, onRetry }: TaskListProps) {
+export function TaskList({ tasks, state, error, onRetry, onDelete }: TaskListProps) {
   if (state === 'loading') {
     return (
       <div className="panel panel--muted" aria-busy="true" role="status">
@@ -46,12 +43,7 @@ export function TaskList({ tasks, state, error, onRetry }: TaskListProps) {
   return (
     <ul className="task-list" aria-label="Tasks">
       {tasks.map((task) => (
-        <li key={task.id} className="task-list__item">
-          <span className="task-list__title">{task.title}</span>
-          <time className="task-list__date" dateTime={task.createdAt}>
-            {dateFormatter.format(new Date(task.createdAt))}
-          </time>
-        </li>
+        <TaskItem key={task.id} task={task} onDelete={onDelete} />
       ))}
     </ul>
   );

@@ -3,10 +3,11 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module.js';
-import { AllExceptionsFilter } from './common/all-exceptions.filter.js';
-import { JsonLogger } from './common/json-logger.js';
-import { RequestLoggingMiddleware } from './common/request-logging.middleware.js';
-import { type AppConfig, loadConfig } from './config/app-config.js';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import { JsonLogger } from './common/logging/json-logger.js';
+import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware.js';
+import { AppValidationPipe } from './common/pipes/validation.pipe.js';
+import { type AppConfig, loadConfig } from './env-config.js';
 
 export const REQUEST_BODY_LIMIT = '10kb';
 
@@ -24,6 +25,7 @@ export function configureApp(app: NestExpressApplication, logger: JsonLogger): v
     requestLogging.use(req, res, next);
   });
   app.useBodyParser('json', { limit: REQUEST_BODY_LIMIT });
+  app.useGlobalPipes(new AppValidationPipe());
   app.useGlobalFilters(new AllExceptionsFilter(logger));
   app.enableShutdownHooks();
 }
@@ -32,12 +34,11 @@ export function configureApp(app: NestExpressApplication, logger: JsonLogger): v
 export async function createApp(env: NodeJS.ProcessEnv = process.env): Promise<CreatedApp> {
   const config = loadConfig(env);
   const logger = new JsonLogger(config.LOG_LEVEL);
-  const app = await NestFactory.create<NestExpressApplication>(
-    AppModule.forRoot(config, logger),
-    // Nest 12 types its options as a class but documents plain object literals as the usage.
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
-    { logger, bodyParser: false, abortOnError: false },
-  );
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(config, logger), {
+    logger,
+    bodyParser: false,
+    abortOnError: false,
+  });
   configureApp(app, logger);
   return { app, config, logger };
 }

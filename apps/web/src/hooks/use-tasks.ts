@@ -1,9 +1,10 @@
 'use client';
 
-import type { CreateTaskInput, TaskDto } from '@task-platform/shared';
 import { useCallback, useEffect, useState } from 'react';
 
-import { ApiError, type ApiClient } from '@/lib/api-client';
+import type { CreateTaskRequest, TaskDto } from '@task-platform/api-types-generator';
+
+import { type ApiClient, ApiError } from '@/lib/api-client';
 
 export type LoadState = 'loading' | 'ready' | 'error';
 
@@ -12,7 +13,8 @@ export interface UseTasksResult {
   state: LoadState;
   error: string | null;
   reload: () => void;
-  createTask: (input: CreateTaskInput) => Promise<TaskDto>;
+  createTask: (input: CreateTaskRequest) => Promise<TaskDto>;
+  deleteTask: (id: string) => Promise<void>;
 }
 
 export function useTasks(client: ApiClient): UseTasksResult {
@@ -46,7 +48,7 @@ export function useTasks(client: ApiClient): UseTasksResult {
   }, []);
 
   const createTask = useCallback(
-    async (input: CreateTaskInput) => {
+    async (input: CreateTaskRequest) => {
       const created = await client.createTask(input);
       // The API lists newest first; keep the same order without refetching.
       setTasks((current) => [created, ...current]);
@@ -55,5 +57,18 @@ export function useTasks(client: ApiClient): UseTasksResult {
     [client],
   );
 
-  return { tasks, state, error, reload, createTask };
+  const deleteTask = useCallback(
+    async (id: string) => {
+      try {
+        await client.deleteTask(id);
+      } catch (cause) {
+        // 404: someone else already deleted it, so the desired state is reached.
+        if (!(cause instanceof ApiError && cause.status === 404)) throw cause;
+      }
+      setTasks((current) => current.filter((task) => task.id !== id));
+    },
+    [client],
+  );
+
+  return { tasks, state, error, reload, createTask, deleteTask };
 }

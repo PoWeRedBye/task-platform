@@ -14,15 +14,18 @@
     "pretest": "prisma generate",
     "test": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js",
     "pretest:coverage": "prisma generate",
-    "test:coverage": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --coverage"
+    "test:coverage": "node --experimental-vm-modules ../../node_modules/jest/bin/jest.js --coverage",
+    "openapi:export": "nest build && node scripts/export-openapi.mjs ../../libs/api-types-generator/openapi/task-platform-api.json"
   },
   "dependencies": {
     "@codegenie/serverless-express": "5.0.0",
     "@nestjs/common": "12.7.3",
     "@nestjs/core": "12.7.3",
     "@nestjs/platform-express": "12.7.3",
+    "@nestjs/swagger": "12.1.3",
     "@prisma/client": "6.19.3",
-    "@task-platform/shared": "workspace:*",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.15.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "zod": "4.6.7"
@@ -30,6 +33,8 @@
   "devDependencies": {
     "@nestjs/cli": "12.0.15",
     "@nestjs/testing": "12.7.3",
+    "@task-platform/eslint-config": "workspace:*",
+    "@task-platform/tsconfig": "workspace:*",
     "@types/aws-lambda": "8.10.165",
     "@types/express": "5.0.6",
     "@types/supertest": "7.2.1",

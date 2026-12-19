@@ -1,7 +1,6 @@
-import 'reflect-metadata';
-
 import { configure as serverlessExpress } from '@codegenie/serverless-express';
 import type { Context, Handler, LambdaFunctionURLEvent, LambdaFunctionURLResult } from 'aws-lambda';
+import 'reflect-metadata';
 
 import { createApp } from './create-app.js';
 

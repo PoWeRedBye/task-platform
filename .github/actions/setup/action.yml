@@ -1,0 +1,26 @@
+name: Setup workspace
+description: Install Node.js, pnpm and dependencies; optionally generate the Prisma client and build the API types.
+
+inputs:
+  prepare:
+    description: Generate the Prisma client and build libs/api-types-generator (needed by lint, typecheck, tests and build).
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+    - name: Generate Prisma client and build the API types
+      if: inputs.prepare == 'true'
+      shell: bash
+      run: |
+        pnpm --filter @task-platform/api prisma:generate
+        pnpm --filter @task-platform/api-types-generator build

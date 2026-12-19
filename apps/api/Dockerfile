@@ -21,16 +21,15 @@ RUN npm install -g corepack@0.37.0 && corepack enable pnpm
 WORKDIR /repo
 
 # Manifests first so the dependency layer is cached until they change.
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY packages/shared/package.json packages/shared/
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY libs/tsconfig libs/tsconfig
+COPY libs/eslint-config/package.json libs/eslint-config/
 COPY apps/api/package.json apps/api/
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter @task-platform/api...
 
-COPY packages/shared packages/shared
 COPY apps/api apps/api
-RUN pnpm --filter @task-platform/shared build \
- && pnpm --filter @task-platform/api build
+RUN pnpm --filter @task-platform/api build
 
 # Self-contained production dependency tree (no dev deps, workspace package copied in).
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \

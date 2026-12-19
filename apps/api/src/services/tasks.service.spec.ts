@@ -1,0 +1,62 @@
+import { jest } from '@jest/globals';
+
+import { loadConfig } from '../env-config.js';
+import type { Task } from '../interfaces/task.interface.js';
+import type { TasksRepository } from '../repository/tasks.repository.js';
+import { TasksService } from './tasks.service.js';
+
+const task: Task = {
+  id: '65f000000000000000000001',
+  title: 'Write tests',
+  createdAt: new Date('2026-01-01T00:00:00Z'),
+};
+
+function setup(limit = '25') {
+  const repository = {
+    findMany: jest.fn<TasksRepository['findMany']>(),
+    create: jest.fn<TasksRepository['create']>(),
+    delete: jest.fn<TasksRepository['delete']>(),
+  };
+  const config = loadConfig({ DATABASE_URL: 'mongodb://localhost/test', TASKS_LIST_LIMIT: limit });
+  return { repository, service: new TasksService(repository, config) };
+}
+
+describe('TasksService', () => {
+  it('lists tasks using the configured limit', async () => {
+    const { repository, service } = setup('25');
+    repository.findMany.mockResolvedValue([task]);
+
+    await expect(service.list()).resolves.toEqual([task]);
+    expect(repository.findMany).toHaveBeenCalledWith(25);
+  });
+
+  it('returns an empty list when there are no tasks', async () => {
+    const { repository, service } = setup();
+    repository.findMany.mockResolvedValue([]);
+    await expect(service.list()).resolves.toEqual([]);
+  });
+
+  it('creates a task with the validated title only', async () => {
+    const { repository, service } = setup();
+    repository.create.mockResolvedValue(task);
+
+    await expect(service.create({ title: 'Write tests' })).resolves.toBe(task);
+    expect(repository.create).toHaveBeenCalledWith({ title: 'Write tests' });
+  });
+
+  it('propagates repository failures', async () => {
+    const { repository, service } = setup();
+    repository.create.mockRejectedValue(new Error('write failed'));
+    await expect(service.create({ title: 'x' })).rejects.toThrow('write failed');
+  });
+});
+
+describe('TasksService.delete', () => {
+  it.each([true, false])('returns the repository result (%s)', async (deleted) => {
+    const { repository, service } = setup();
+    repository.delete.mockResolvedValue(deleted);
+
+    await expect(service.delete(task.id)).resolves.toBe(deleted);
+    expect(repository.delete).toHaveBeenCalledWith(task.id);
+  });
+});

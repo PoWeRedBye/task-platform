@@ -1,9 +1,9 @@
 import { jest } from '@jest/globals';
 import type { Context, LambdaFunctionURLEvent, LambdaFunctionURLResult } from 'aws-lambda';
 
-type LambdaFunctionURLResultObject = Exclude<LambdaFunctionURLResult, string>;
-
 import { handler, resetForTests } from './lambda.js';
+
+type LambdaFunctionURLResultObject = Exclude<LambdaFunctionURLResult, string>;
 
 function functionUrlEvent(method: string, path: string, body?: unknown): LambdaFunctionURLEvent {
   return {

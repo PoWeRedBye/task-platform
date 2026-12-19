@@ -10,6 +10,15 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+type FetchMock = jest.Mock<Promise<Response>, Parameters<typeof fetch>>;
+
+/** openapi-fetch calls fetch with a single Request object. */
+function sentRequest(fetchMock: FetchMock): Request {
+  const request = fetchMock.mock.calls[0]?.[0];
+  if (!(request instanceof Request)) throw new Error('expected fetch to receive a Request');
+  return request;
+}
+
 describe('createApiClient', () => {
   it('lists tasks from the configured base URL without a double slash', async () => {
     const fetchMock = jest
@@ -18,7 +27,7 @@ describe('createApiClient', () => {
     const client = createApiClient('https://api.example.com/', fetchMock);
 
     await expect(client.listTasks()).resolves.toEqual([]);
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://api.example.com/tasks');
+    expect(sentRequest(fetchMock).url).toBe('https://api.example.com/tasks');
   });
 
   it('posts JSON when creating a task', async () => {
@@ -29,10 +38,37 @@ describe('createApiClient', () => {
     const client = createApiClient('https://api.example.com', fetchMock);
 
     await expect(client.createTask({ title: 'A' })).resolves.toEqual(task);
-    const init = fetchMock.mock.calls[0]?.[1];
-    expect(init?.method).toBe('POST');
-    expect(init?.body).toBe('{"title":"A"}');
-    expect(init?.headers).toMatchObject({ 'Content-Type': 'application/json' });
+    const request = sentRequest(fetchMock);
+    expect(request.method).toBe('POST');
+    await expect(request.text()).resolves.toBe('{"title":"A"}');
+    expect(request.headers.get('Content-Type')).toBe('application/json');
+  });
+
+  it('sends DELETE without a body and accepts 204 No Content', async () => {
+    const fetchMock = jest
+      .fn<Promise<Response>, Parameters<typeof fetch>>()
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const client = createApiClient('https://api.example.com', fetchMock);
+
+    await expect(client.deleteTask('6b26e0a6a2cbc872127ed902')).resolves.toBeUndefined();
+    const request = sentRequest(fetchMock);
+    expect(request.url).toBe('https://api.example.com/tasks/6b26e0a6a2cbc872127ed902');
+    expect(request.method).toBe('DELETE');
+    expect(request.body).toBeNull();
+  });
+
+  it('reports 404 on delete as ApiError with the server message', async () => {
+    const fetchMock = jest
+      .fn<Promise<Response>, Parameters<typeof fetch>>()
+      .mockResolvedValue(
+        jsonResponse(404, { statusCode: 404, error: 'Not Found', message: 'Task not found' }),
+      );
+    const client = createApiClient('https://api.example.com', fetchMock);
+
+    await expect(client.deleteTask('x')).rejects.toMatchObject({
+      status: 404,
+      message: 'Task not found',
+    });
   });
 
   it('surfaces the first validation issue for 400 responses', async () => {
