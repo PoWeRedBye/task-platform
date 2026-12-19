@@ -12,6 +12,7 @@ apps/api/src/generated/
 # Environment / secrets
 .env
 .env.*
+*.env
 !.env.example
 *.pem
 

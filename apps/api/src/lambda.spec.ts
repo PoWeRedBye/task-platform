@@ -11,11 +11,11 @@ function functionUrlEvent(method: string, path: string, body?: unknown): LambdaF
     routeKey: '$default',
     rawPath: path,
     rawQueryString: '',
-    headers: { 'content-type': 'application/json', host: 'example.lambda-url.eu-west-1.on.aws' },
+    headers: { 'content-type': 'application/json', host: 'example.lambda-url.eu-north-1.on.aws' },
     requestContext: {
       accountId: 'anonymous',
       apiId: 'example',
-      domainName: 'example.lambda-url.eu-west-1.on.aws',
+      domainName: 'example.lambda-url.eu-north-1.on.aws',
       domainPrefix: 'example',
       http: { method, path, protocol: 'HTTP/1.1', sourceIp: '203.0.113.1', userAgent: 'jest' },
       requestId: 'req-1',

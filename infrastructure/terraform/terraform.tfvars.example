@@ -1,16 +1,23 @@
 # Copy to terraform.tfvars (gitignored) and adjust.
 # Secrets are NOT set here: export TF_VAR_database_url instead.
-aws_region           = "eu-west-1"
+aws_region           = "eu-north-1"
 project_name         = "task-platform"
 environment          = "prod"
 image_tag            = "replace-with-commit-sha"
 cors_allowed_origins = ["https://task-platform.pages.dev"]
 github_repository    = "your-org/task-platform"
 
-# Set to null if `aws lambda get-account-settings` shows ConcurrentExecutions = 10.
-lambda_reserved_concurrency = 5
+# Leave null while the account concurrency quota is 10 (new accounts). After a quota
+# increase, set e.g. 5 to cap concurrency.
+lambda_reserved_concurrency = null
 
-# Optional: email for $1 / $5 / $10 budget alerts.
+# Keep the last N images in ECR (storage is the only regular cost). true lets
+# `terraform destroy` remove the repository together with its images.
+ecr_images_to_keep = 3
+ecr_force_delete   = true
+
+# Optional: email for $1 / $5 / $10 AWS Budgets alerts. Not needed when the account
+# already has a spend limit (AWS new account experience), which is a hard cap.
 budget_alert_email = ""
 
 # Set false if the account already has a token.actions.githubusercontent.com OIDC provider.

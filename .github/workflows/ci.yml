@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  AWS_REGION: eu-west-1
+  AWS_REGION: eu-north-1
   TF_IN_AUTOMATION: 'true'
   NEXT_TELEMETRY_DISABLED: '1'
   CHECKPOINT_DISABLE: '1'

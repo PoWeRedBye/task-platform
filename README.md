@@ -34,7 +34,7 @@ flowchart LR
   subgraph CF[Cloudflare Pages]
     web[Static Next.js export]
   end
-  subgraph AWS[AWS eu-west-1]
+  subgraph AWS[AWS eu-north-1]
     url[Lambda Function URL<br/>HTTPS + CORS]
     fn[Lambda arm64<br/>NestJS container]
     ecr[(ECR<br/>immutable SHA tags)]
@@ -177,17 +177,17 @@ make docker-stop
 
 ## Infrastructure
 
-All AWS resources are in `infrastructure/terraform` (region `eu-west-1`):
+All AWS resources are in `infrastructure/terraform` (region `eu-north-1`, the home Region of the AWS account; see [Assumptions](#assumptions-and-limitations)):
 
-| Resource                           | Notes                                                                                                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ECR repository                     | Immutable tags, scan on push (basic), AES256, lifecycle: keep 10 images, expire untagged after 1 day. Repository policy lets only this function pull        |
-| Lambda function                    | Image, **arm64**, 512 MB, 10 s timeout, reserved concurrency 5 (cost and Atlas connection cap). `image_uri` changes are ignored because CI owns deployments |
-| Lambda Function URL                | `NONE` auth (public browser API), CORS limited to `cors_allowed_origins`, GET/POST only. Both public invoke permissions are declared explicitly             |
-| CloudWatch log group               | `/aws/lambda/<name>`, 7-day retention, created before the function so Lambda never creates an unmanaged, never-expiring group                               |
-| Lambda execution role              | May only write to its own log group                                                                                                                         |
-| GitHub OIDC provider + deploy role | Trust is limited to `repo:<owner/name>:environment:production`; the role may only push to this repository and update this function                          |
-| AWS Budget (optional)              | Alerts at $1, $5, $10 actual and $5 forecasted, when `budget_alert_email` is set                                                                            |
+| Resource                           | Notes                                                                                                                                                                                                                                          |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ECR repository                     | Immutable tags, scan on push (basic), AES256, lifecycle: keep 3 images (current + rollback), expire untagged after 1 day. Repository policy lets only this function pull. `force_delete` so `terraform destroy` removes it with its images     |
+| Lambda function                    | Image, **arm64**, 512 MB, 10 s timeout. No reserved concurrency by default (new accounts have a quota of 10, see below); set `lambda_reserved_concurrency` after a quota increase. `image_uri` changes are ignored because CI owns deployments |
+| Lambda Function URL                | `NONE` auth (public browser API), CORS limited to `cors_allowed_origins`, GET/POST only. Both public invoke permissions are declared explicitly                                                                                                |
+| CloudWatch log group               | `/aws/lambda/<name>`, 7-day retention, created before the function so Lambda never creates an unmanaged, never-expiring group                                                                                                                  |
+| Lambda execution role              | May only write to its own log group                                                                                                                                                                                                            |
+| GitHub OIDC provider + deploy role | Trust is limited to `repo:<owner/name>:environment:production`; the role may only push to this repository and update this function                                                                                                             |
+| AWS Budget (optional)              | Alerts at $1, $5, $10 actual and $5 forecasted, when `budget_alert_email` is set                                                                                                                                                               |
 
 State is **local** (`terraform.tfstate`, gitignored). It contains `DATABASE_URL` in plain text, so keep it on an encrypted disk. Move to an encrypted S3 backend before several people or pipelines run `apply`.
 
@@ -202,7 +202,7 @@ make terraform-validate   # fmt, validate, offline plan tests (mocked provider, 
 make terraform-plan       # real plan, saved to plan.tfplan, read-only
 ```
 
-`make cost-check` shows the account's Lambda concurrency quota. If `ConcurrentExecutions` is **10** (common on new accounts), set `lambda_reserved_concurrency = null`: AWS requires 10 unreserved, so any reservation would fail. Request a quota increase if you want the cap.
+`make cost-check` shows the account's Lambda concurrency quota. New accounts have **10**, and AWS requires 10 unreserved executions, so a reservation fails there: that is why `lambda_reserved_concurrency` defaults to `null`, and the account quota itself caps concurrency at 10. After a quota increase, set it to e.g. 5.
 
 ### Required AWS permissions (for the human running Terraform)
 
@@ -276,24 +276,37 @@ Then add the Pages URL (for example `https://task-platform.pages.dev`, plus any 
 
 ## Cost considerations
 
-Prices below come from the official AWS pricing pages (checked December 2026). Those pages show **US East** examples and do not give eu-west-1 figures, so read the numbers as an order of magnitude and confirm them in the [AWS Pricing Calculator](https://calculator.aws/) for eu-west-1.
+Prices below come from the official AWS pricing pages (checked December 2026). Those pages show **US East** examples and do not give eu-north-1 figures, so read the numbers as an order of magnitude and confirm them in the [AWS Pricing Calculator](https://calculator.aws/) for eu-north-1.
 
-| Item             | Driver                | Expected | Notes                                                                                                                                                                                         |
-| ---------------- | --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Lambda           | requests + GB-seconds | ~$0      | Free tier: 1M requests and 400,000 GB-s per month. Beyond that, $0.20 per 1M requests. arm64 is cheaper per GB-s than x86                                                                     |
-| Function URL     | —                     | $0       | No separate charge; it replaces API Gateway                                                                                                                                                   |
-| ECR storage      | GB-month of images    | cents    | $0.10/GB-month example rate. The 500 MB/month ECR free tier applies only to new ECR customers for one year. The lifecycle policy keeps 10 images; pulls to Lambda in the same region are free |
-| CloudWatch Logs  | GB ingested + stored  | ~$0      | 5 GB/month free (ingestion, storage, Insights scans). One short line per request and 7-day retention                                                                                          |
-| AWS Budgets      | —                     | $0       | Monitoring and notifications are free                                                                                                                                                         |
-| MongoDB Atlas M0 | —                     | $0       | 512 MB storage, shared resources, limited connections and throughput, no backups/SLA                                                                                                          |
-| Cloudflare Pages | builds                | $0       | Free plan limits apply (builds per month, files per site)                                                                                                                                     |
+| Item             | Driver                | Expected | Notes                                                                                                                                                                                        |
+| ---------------- | --------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lambda           | requests + GB-seconds | ~$0      | Free tier: 1M requests and 400,000 GB-s per month. Beyond that, $0.20 per 1M requests. arm64 is cheaper per GB-s than x86                                                                    |
+| Function URL     | —                     | $0       | No separate charge; it replaces API Gateway                                                                                                                                                  |
+| ECR storage      | GB-month of images    | cents    | $0.10/GB-month example rate. The 500 MB/month ECR free tier applies only to new ECR customers for one year. The lifecycle policy keeps 3 images; pulls to Lambda in the same region are free |
+| CloudWatch Logs  | GB ingested + stored  | ~$0      | 5 GB/month free (ingestion, storage, Insights scans). One short line per request and 7-day retention                                                                                         |
+| AWS Budgets      | —                     | $0       | Monitoring and notifications are free                                                                                                                                                        |
+| MongoDB Atlas M0 | —                     | $0       | 512 MB storage, shared resources, limited connections and throughput, no backups/SLA                                                                                                         |
+| Cloudflare Pages | builds                | $0       | Free plan limits apply (builds per month, files per site)                                                                                                                                    |
 
 **Billing risks:**
 
-- **The public, unauthenticated URL is the main risk.** A flood of requests costs Lambda time and log volume. Reserved concurrency (5) bounds parallelism, but not the total number of requests. Budgets alert, they do not stop spending.
+- **The public, unauthenticated URL is the main risk.** A flood of requests costs Lambda time and log volume. The account concurrency quota (10) bounds parallelism, but not the total number of requests. Budgets alert, they do not stop spending.
 - New accounts (created after 15 July 2025) are on the credit-based free plan: up to $200 credit over 6 months. Check which "always free" allowances your account has.
 - Cold starts add latency and billed time. Check the current Lambda pricing page for how the INIT phase is billed. The image is kept small (about 76 MB of app layers on the AWS base image) and memory moderate to limit this.
 - Nothing in the stack is always-on: no NAT Gateway, ALB, API Gateway, EC2, RDS, provisioned concurrency or KMS customer keys.
+- **Spend limit.** The AWS account used here (new account experience) has a spend limit in **Settings → Billing**, which pauses projects when reached. Unlike Budgets, it is a hard cap. Keep it set to a small amount. "Activating advanced features" removes the spend limit, so do not activate them for this project.
+
+### Learning mode: deploy, check, tear down
+
+For a learning or demo stack, keep it running only while you use it:
+
+```bash
+make terraform-plan && make terraform-apply   # create (see First deployment for the bootstrap order)
+# ... use it, show it, check `make cost-check` ...
+terraform -chdir=infrastructure/terraform destroy   # removes everything, including ECR images (ecr_force_delete = true)
+```
+
+After `destroy`, nothing billable is left in AWS. The Atlas M0 cluster and Cloudflare Pages project are free and can stay. A Terraform state with no resources costs nothing.
 
 ---
 
@@ -301,14 +314,14 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 
 **Assumptions**
 
-- Single region, single environment (`prod`), one operator running Terraform from a laptop with local state.
+- Region `eu-north-1`: the AWS account uses the new account experience, where a project is limited to its home Region (`eu-west-1` from the original brief returns AccessDenied; more Regions need "advanced features", which remove the spend limit). Single environment (`prod`), one operator running Terraform from a laptop with local state.
 - Low traffic, a single user group, and no authentication was required.
 - Atlas M0 is acceptable for availability and durability (no backups on M0).
 
 **Known limitations and unimplemented functionality**
 
 - **No authentication or authorization.** Anyone with the URL can list and create tasks. No update/delete, pagination, search or multi-user ownership.
-- **No rate limiting.** Function URLs have no throttling or WAF; only reserved concurrency limits parallelism. Adding AWS WAF needs CloudFront or API Gateway in front (paid).
+- **No rate limiting.** Function URLs have no throttling or WAF; only the concurrency quota limits parallelism. Adding AWS WAF needs CloudFront or API Gateway in front (paid).
 - **MongoDB network access:** Atlas M0 does not support private endpoints or VPC peering, and Lambda outside a VPC has no fixed egress IP. A fixed IP would need a VPC + NAT Gateway (about $30+/month), which breaks the cost goal. So the realistic option is an Atlas IP access list entry of **`0.0.0.0/0`**. That means the database is reachable from the internet and protected only by credentials and TLS. Mitigations: a long random password, a database user with `readWrite` on this database only, TLS (default with `mongodb+srv`), and regular credential rotation. This is a deliberate, documented trade-off, not a solved problem. Moving to Atlas M10+ with PrivateLink, or adding a NAT Gateway, removes it at a monthly cost.
 - `DATABASE_URL` is a Lambda environment variable (encrypted at rest with an AWS-managed key, visible to anyone with `lambda:GetFunctionConfiguration`) and is stored in plain text in the local Terraform state. Upgrade path: an SSM Parameter Store SecureString read at cold start.
 - Terraform state is local and unlocked.

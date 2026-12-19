@@ -1,7 +1,7 @@
 variable "aws_region" {
   description = "AWS region for all resources."
   type        = string
-  default     = "eu-west-1"
+  default     = "eu-north-1"
 }
 
 variable "project_name" {
@@ -66,12 +66,14 @@ variable "lambda_timeout_seconds" {
 
 variable "lambda_reserved_concurrency" {
   description = <<-EOT
-    Hard cap on concurrent executions: bounds cost and Atlas M0 connections if the
-    public URL is abused. Set to null on accounts whose total concurrency quota is 10
-    (common for new accounts): AWS requires 10 unreserved, so any reservation fails there.
+    Optional hard cap on concurrent executions (bounds cost and Atlas M0 connections if
+    the public URL is abused). Default null = no reservation, because AWS requires 10
+    unreserved executions and new accounts have a total quota of 10, so any reservation
+    fails there. The account quota itself then caps concurrency at 10. After a quota
+    increase, set e.g. 5.
   EOT
   type        = number
-  default     = 5
+  default     = null
   nullable    = true
 }
 
@@ -82,9 +84,9 @@ variable "log_retention_days" {
 }
 
 variable "ecr_images_to_keep" {
-  description = "Number of most recent images kept in ECR (older ones are expired to limit storage cost)."
+  description = "Number of most recent images kept in ECR. ECR storage is the only regular cost of this stack, so keep it small (previous image is kept for rollback)."
   type        = number
-  default     = 10
+  default     = 3
 }
 
 variable "github_repository" {
@@ -113,4 +115,10 @@ variable "budget_alert_email" {
   description = "Email for AWS Budgets alerts at $1/$5/$10. Empty disables the budget. Budgets notify; they do not cap spend."
   type        = string
   default     = ""
+}
+
+variable "ecr_force_delete" {
+  description = "Let `terraform destroy` delete the ECR repository even if it still holds images. true suits learning/demo stacks that are torn down completely; set false for long-lived environments."
+  type        = bool
+  default     = true
 }

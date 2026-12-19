@@ -15,6 +15,7 @@ locals {
 resource "aws_ecr_repository" "api" {
   name                 = "${var.project_name}/api"
   image_tag_mutability = "IMMUTABLE" # commit-SHA tags can never be overwritten
+  force_delete         = var.ecr_force_delete
 
   image_scanning_configuration {
     scan_on_push = true # basic scanning, no extra charge

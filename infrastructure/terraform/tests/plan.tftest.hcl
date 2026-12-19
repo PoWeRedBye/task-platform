@@ -9,8 +9,8 @@ mock_provider "aws" {
   mock_resource "aws_ecr_repository" {
     override_during = plan
     defaults = {
-      arn            = "arn:aws:ecr:eu-west-1:123456789012:repository/task-platform/api"
-      repository_url = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/task-platform/api"
+      arn            = "arn:aws:ecr:eu-north-1:123456789012:repository/task-platform/api"
+      repository_url = "123456789012.dkr.ecr.eu-north-1.amazonaws.com/task-platform/api"
     }
   }
   mock_data "aws_iam_policy_document" {
@@ -33,8 +33,16 @@ run "defaults_are_low_cost_and_locked_down" {
     error_message = "Lambda must run on arm64 (cheaper)."
   }
   assert {
-    condition     = aws_lambda_function.api.reserved_concurrent_executions == 5
-    error_message = "Reserved concurrency should cap the function by default."
+    condition     = try(aws_lambda_function.api.reserved_concurrent_executions, null) == null || aws_lambda_function.api.reserved_concurrent_executions == -1
+    error_message = "No reservation by default: new accounts have a concurrency quota of 10."
+  }
+  assert {
+    condition     = aws_ecr_repository.api.force_delete == true
+    error_message = "Learning stacks must be destroyable together with their images."
+  }
+  assert {
+    condition     = jsondecode(aws_ecr_lifecycle_policy.api.policy).rules[1].selection.countNumber == 3
+    error_message = "Only the last 3 images are kept to limit ECR storage cost."
   }
   assert {
     condition     = aws_lambda_function.api.image_uri == "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
@@ -68,7 +76,8 @@ run "optional_resources_can_be_toggled" {
   variables {
     budget_alert_email          = "alerts@example.com"
     create_github_oidc_provider = false
-    lambda_reserved_concurrency = null
+    lambda_reserved_concurrency = 5
+    ecr_force_delete            = false
   }
 
   assert {
@@ -80,9 +89,12 @@ run "optional_resources_can_be_toggled" {
     error_message = "Existing OIDC provider should be reused."
   }
   assert {
-    # The real provider turns an unset value into -1 (unreserved); the mock leaves it null.
-    condition     = try(aws_lambda_function.api.reserved_concurrent_executions, null) == null || aws_lambda_function.api.reserved_concurrent_executions == -1
-    error_message = "No reservation when concurrency is null (accounts with a quota of 10)."
+    condition     = aws_lambda_function.api.reserved_concurrent_executions == 5
+    error_message = "Concurrency can be capped after a quota increase."
+  }
+  assert {
+    condition     = aws_ecr_repository.api.force_delete == false
+    error_message = "Long-lived stacks can keep their images on destroy."
   }
 }
 

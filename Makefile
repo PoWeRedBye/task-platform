@@ -7,7 +7,7 @@ SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-AWS_REGION  ?= eu-west-1
+AWS_REGION  ?= eu-north-1
 AWS_PROFILE ?= task-platform
 TF_DIR      := infrastructure/terraform
 TF_PLAN     := plan.tfplan
