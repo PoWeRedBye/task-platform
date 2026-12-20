@@ -49,6 +49,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - Logging: `JsonLogger` (one JSON line to stdout). Never log bodies, headers, query strings, or connection strings.
 - CORS: in AWS it is set **only** on the Function URL (Terraform). `main.ts` enables it for local dev only. Never add it in `create-app.ts`/`lambda.ts` (duplicate headers break browsers).
 - Lambda: the Nest app and Prisma client are created once per execution environment (`getServer()` in lambda.ts); Prisma connects lazily.
+- The Lambda image ships an esbuild bundle (`apps/api/scripts/bundle-lambda.mjs` → `lambda.mjs`), not `node_modules`. After adding a runtime dependency, run `make docker-build` and invoke it under RIE: packages that load files by path or optional peers may need an `external` entry. `@IsPhoneNumber` is stubbed out of the bundle.
 
 ## Testing
 

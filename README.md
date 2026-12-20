@@ -117,7 +117,19 @@ Prisma 6.19 with the `prisma-client` generator (ESM output in `apps/api/src/gene
 
 ### Lambda model
 
-`lambda.ts` builds the Nest app once per execution environment and reuses it, and with it the Prisma client and its connection pool, on warm invocations. A failed bootstrap (for example invalid config) is retried on the next invocation instead of poisoning the environment. Prisma connects lazily: a database outage turns into 503 responses rather than a failed cold start. `@codegenie/serverless-express` translates Function URL events (payload v2.0) to Express. `main.ts` is used only locally.
+`lambda.ts` builds the Nest app once per execution environment, during the Lambda **init phase** (top-level `await prewarm()`), and reuses it, and with it the Prisma client and its connection pool, on warm invocations. A failed bootstrap (for example invalid config) is retried on the next invocation instead of poisoning the environment. Prisma connects lazily: a database outage turns into 503 responses rather than a failed cold start. `@codegenie/serverless-express` translates Function URL events (payload v2.0) to Express. `main.ts` is used only locally.
+
+#### Cold start
+
+The image does not ship `node_modules`. `apps/api/scripts/bundle-lambda.mjs` bundles the compiled entrypoint (`dist/lambda.js`, tsc output with decorator metadata) into one minified ESM file with esbuild; only the Prisma runtime and its native engine stay as files. The config uses `zod/mini`, and the bundle replaces `libphonenumber-js` (pulled in by class-validator for `@IsPhoneNumber`, unused) with a stub that throws if used.
+
+| Measured (Docker, Lambda base image, first `/health` on a fresh container) | Before      | After       |
+| -------------------------------------------------------------------------- | ----------- | ----------- |
+| Module loading at 0.3 vCPU (≈ 512 MB)                                      | ~1.5 s      | ~0.5 s      |
+| Cold request at 0.3 vCPU (≈ 512 MB)                                        | 1.2–2.7 s   | 0.83–1.0 s  |
+| Cold request at 0.58 vCPU (≈ 1024 MB)                                      | 0.60–0.66 s | 0.29–0.32 s |
+
+In AWS the function now runs with 1024 MB (more CPU); real numbers are in the `REPORT` lines (`Init Duration`). After a deployment the first start is slower while Lambda caches the new image. A V8 compile cache (`NODE_COMPILE_CACHE`) was tried and gave no measurable gain, so it is not used.
 
 ---
 
@@ -207,7 +219,7 @@ All AWS resources are in `infrastructure/terraform` (region `eu-north-1`, the ho
 | Resource                           | Notes                                                                                                                                                                                                                                                                                                          |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ECR repository                     | Immutable tags, scan on push (basic), AES256, lifecycle: keep 3 images (current + rollback), expire untagged after 1 day. Repository policy lets only this function pull. `force_delete` so `terraform destroy` removes it with its images                                                                     |
-| Lambda function                    | Image, **arm64**, 512 MB, 10 s timeout. No reserved concurrency by default (new accounts have a quota of 10, see below); set `lambda_reserved_concurrency` after a quota increase. `image_uri` changes are ignored because CI owns deployments                                                                 |
+| Lambda function                    | Image, **arm64**, 1024 MB, 10 s timeout. No reserved concurrency by default (new accounts have a quota of 10, see below); set `lambda_reserved_concurrency` after a quota increase. `image_uri` changes are ignored because CI owns deployments                                                                |
 | Lambda Function URL                | `NONE` auth (public browser API), CORS limited to `cors_allowed_origins`, GET/POST only. Both public invoke permissions are declared explicitly                                                                                                                                                                |
 | CloudWatch log group               | `/aws/lambda/<name>`, 7-day retention, created before the function so Lambda never creates an unmanaged, never-expiring group                                                                                                                                                                                  |
 | Lambda execution role              | May only write to its own log group                                                                                                                                                                                                                                                                            |
@@ -358,7 +370,7 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 
 - **The public, unauthenticated URL is the main risk.** A flood of requests costs Lambda time and log volume. The account concurrency quota (10) bounds parallelism, but not the total number of requests. Budgets alert, they do not stop spending.
 - New accounts (created after 15 July 2025) are on the credit-based free plan: up to $200 credit over 6 months. Check which "always free" allowances your account has.
-- Cold starts add latency and billed time. Check the current Lambda pricing page for how the INIT phase is billed. The image is kept small (about 76 MB of app layers on the AWS base image) and memory moderate to limit this.
+- Cold starts add latency and billed time. Check the current Lambda pricing page for how the INIT phase is billed. The app is a single esbuild bundle (no `node_modules` in the image), initialised during the INIT phase, with 1024 MB memory; see [Cold start](#cold-start).
 - Nothing in the stack is always-on: no NAT Gateway, ALB, API Gateway, EC2, RDS, provisioned concurrency or KMS customer keys.
 - **Spend limit.** The AWS account used here (new account experience) has a spend limit in **Settings → Billing**, which pauses projects when reached. Unlike Budgets, it is a hard cap. Keep it set to a small amount. "Activating advanced features" removes the spend limit, so do not activate them for this project.
 

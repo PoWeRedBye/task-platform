@@ -38,6 +38,7 @@
     "@types/aws-lambda": "8.10.165",
     "@types/express": "5.0.6",
     "@types/supertest": "7.2.1",
+    "esbuild": "0.28.2",
     "prisma": "6.19.3",
     "supertest": "7.3.2"
   }

@@ -26,6 +26,19 @@ function getServer(): Promise<Handler> {
   return server;
 }
 
+/**
+ * Builds the app during the Lambda init phase instead of on the first request, so a cold
+ * request only pays for module loading that already happened. Only runs inside Lambda (or the
+ * local emulator), never when tests import this module. A failure is swallowed here and
+ * surfaces on the first invocation, which retries the bootstrap.
+ */
+export async function prewarm(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (!env.AWS_LAMBDA_FUNCTION_NAME) return;
+  await getServer().catch(() => undefined);
+}
+
+await prewarm();
+
 /** Lambda entrypoint for Function URL (payload format 2.0) events. */
 export const handler: FunctionUrlHandler = async (event, context) => {
   const proxy = await getServer();

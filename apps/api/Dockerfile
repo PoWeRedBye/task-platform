@@ -9,7 +9,7 @@ ARG LAMBDA_BASE_IMAGE=public.ecr.aws/lambda/nodejs:26@sha256:2d58cedb1f7e8006e03
 
 # ---------------------------------------------------------------------------
 # build: install workspace deps, generate Prisma client, compile, then produce
-# a pruned production node_modules for the API with `pnpm deploy`.
+# a minimal runtime payload (bundle + Prisma runtime and engine).
 # ---------------------------------------------------------------------------
 FROM ${NODE_BUILD_IMAGE} AS build
 ENV PNPM_HOME=/pnpm \
@@ -29,38 +29,36 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --filter @task-platform/api...
 
 COPY apps/api apps/api
-RUN pnpm --filter @task-platform/api build
+# Compile with tsc (decorator metadata), then bundle the Lambda entrypoint into one minified
+# file (scripts/bundle-lambda.mjs): loading one pre-linked file instead of thousands of
+# node_modules files is the main cold-start saving.
+RUN pnpm --filter @task-platform/api build \
+ && node apps/api/scripts/bundle-lambda.mjs
 
-# Self-contained production dependency tree (no dev deps, workspace package copied in).
-RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm --filter @task-platform/api deploy --prod --legacy /deploy \
- && rm -rf /deploy/src /deploy/prisma /deploy/test /deploy/Dockerfile \
- && cp -r apps/api/dist /deploy/dist \
- # Only the Linux engine is needed at runtime.
- && find /deploy/dist/generated -name 'libquery_engine-*' ! -name '*linux-arm64*' -delete \
- # @prisma/client ships WASM engines/compilers for every SQL database (~60 MB);
- # the MongoDB client only uses runtime/library.* with the native engine above.
- && find /deploy/node_modules/.pnpm/@prisma+client*/node_modules/@prisma/client \
-      \( -path '*/runtime/*wasm*' -o -path '*/runtime/query_engine_bg*' -o -path '*/runtime/query_compiler*' \
-         -o -path '*/runtime/edge*' -o -path '*/runtime/react-native*' -o -path '*/generator-build/*' \) \
-      -type f -delete
+# Runtime payload: the bundle, the Linux query engine and the Prisma runtime the bundle imports
+# (the only external package; it has no dependencies besides Node built-ins).
+RUN mkdir -p /lambda/node_modules/@prisma/client/runtime \
+ && client="$(readlink -f apps/api/node_modules/@prisma/client)" \
+ && cp "$client/package.json" /lambda/node_modules/@prisma/client/ \
+ && cp "$client/runtime/library.js" "$client/runtime/library.mjs" /lambda/node_modules/@prisma/client/runtime/ \
+ && cp apps/api/dist/bundle/lambda.mjs apps/api/dist/bundle/lambda.mjs.map \
+       apps/api/dist/bundle/libquery_engine-linux-arm64-openssl-3.0.x.so.node /lambda/
 
 # ---------------------------------------------------------------------------
 # runtime: AWS Lambda Node.js base image (includes the Runtime Interface Client
 # and, for local testing, the Runtime Interface Emulator).
 # ---------------------------------------------------------------------------
 FROM ${LAMBDA_BASE_IMAGE}
+# Source maps keep stack traces readable despite minification; measured cost is negligible.
 ENV NODE_ENV=production \
     NODE_OPTIONS=--enable-source-maps
-COPY --from=build /deploy/package.json ${LAMBDA_TASK_ROOT}/package.json
-COPY --from=build /deploy/node_modules ${LAMBDA_TASK_ROOT}/node_modules
-COPY --from=build /deploy/dist ${LAMBDA_TASK_ROOT}/dist
+COPY --from=build /lambda/ ${LAMBDA_TASK_ROOT}/
 # Point Prisma at the bundled engine explicitly instead of relying on path discovery.
-ENV PRISMA_QUERY_ENGINE_LIBRARY=${LAMBDA_TASK_ROOT}/dist/generated/prisma/libquery_engine-linux-arm64-openssl-3.0.x.so.node
+ENV PRISMA_QUERY_ENGINE_LIBRARY=${LAMBDA_TASK_ROOT}/libquery_engine-linux-arm64-openssl-3.0.x.so.node
 
 # Lambda always runs functions as an unprivileged sandbox user; this makes local
 # runs (RIE) non-root too. Files are root-owned and read-only for this user.
 USER 1000:1000
 
-# package.json has "type": "module", so the handler module is loaded as ESM.
-CMD ["dist/lambda.handler"]
+# lambda.mjs is an ES module; the runtime resolves "lambda" to it.
+CMD ["lambda.handler"]

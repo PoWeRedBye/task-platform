@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 import type { Context, LambdaFunctionURLEvent, LambdaFunctionURLResult } from 'aws-lambda';
 
-import { handler, resetForTests } from './lambda.js';
+import { handler, prewarm, resetForTests } from './lambda.js';
 
 type LambdaFunctionURLResultObject = Exclude<LambdaFunctionURLResult, string>;
 
@@ -84,5 +84,33 @@ describe('Lambda handler (Function URL events)', () => {
     process.env.DATABASE_URL = originalUrl;
     const result = await invoke(functionUrlEvent('GET', '/health'));
     expect(result.statusCode).toBe(200);
+  });
+
+  describe('prewarm (Lambda init phase)', () => {
+    it('does nothing outside Lambda', async () => {
+      await prewarm({});
+      process.env.DATABASE_URL = 'not-a-mongo-url';
+      // Nothing was built, so the first invocation bootstraps with the invalid config.
+      await expect(invoke(functionUrlEvent('GET', '/health'))).rejects.toThrow(/DATABASE_URL/);
+    });
+
+    it('builds the app ahead of the first invocation inside Lambda', async () => {
+      await prewarm({ AWS_LAMBDA_FUNCTION_NAME: 'task-platform-test' });
+      process.env.DATABASE_URL = 'not-a-mongo-url';
+      // Served by the app built during prewarm, before the config was broken.
+      const result = await invoke(functionUrlEvent('GET', '/health'));
+      expect(result.statusCode).toBe(200);
+    });
+
+    it('swallows a bootstrap failure and lets the first invocation retry', async () => {
+      process.env.DATABASE_URL = 'not-a-mongo-url';
+      await expect(
+        prewarm({ AWS_LAMBDA_FUNCTION_NAME: 'task-platform-test' }),
+      ).resolves.toBeUndefined();
+
+      process.env.DATABASE_URL = originalUrl;
+      const result = await invoke(functionUrlEvent('GET', '/health'));
+      expect(result.statusCode).toBe(200);
+    });
   });
 });
