@@ -10,7 +10,7 @@ import { useHealth } from '@/hooks/use-health';
 import { API_URL, type ApiClient, createApiClient, publicApiClient } from '@/lib/api-client';
 import { type AuthConfig, readAuthConfig } from '@/lib/auth';
 
-export interface AppShellProps {
+interface AppShellProps {
   authConfig?: AuthConfig | null;
   publicClient?: ApiClient;
   /** Builds the authenticated client; injectable for tests. */
