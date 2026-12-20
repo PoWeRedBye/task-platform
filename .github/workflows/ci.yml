@@ -201,6 +201,8 @@ jobs:
         run: |
           docker run -d --name api -p 9000:8080 \
             -e DATABASE_URL='mongodb://127.0.0.1:1/smoke?serverSelectionTimeoutMS=1000' \
+            -e COGNITO_USER_POOL_ID='eu-north-1_SmokeTest' \
+            -e COGNITO_CLIENT_ID='smoketest' \
             task-platform-api:${{ github.sha }}
           sleep 3
           # shellcheck disable=SC2016 # $default is a literal value in the event JSON
@@ -208,6 +210,10 @@ jobs:
           response=$(curl -sf -XPOST localhost:9000/2015-03-31/functions/function/invocations -d "$event")
           echo "$response"
           echo "$response" | jq -e '.statusCode == 200 and (.body | fromjson | .status == "ok")'
+          # Task routes must reject requests without a token (auth is wired into the bundle).
+          response=$(curl -sf -XPOST localhost:9000/2015-03-31/functions/function/invocations -d "${event//\/health//tasks}")
+          echo "$response"
+          echo "$response" | jq -e '.statusCode == 401'
       - if: failure()
         run: docker logs api || true
 

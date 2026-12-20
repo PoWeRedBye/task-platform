@@ -31,6 +31,9 @@ services:
       dockerfile: apps/api/Dockerfile
     environment:
       DATABASE_URL: mongodb://host.docker.internal:27017/task-platform?replicaSet=rs0&directConnection=true
+      # Placeholders: /health works without them; task routes need a real pool (see apps/api/.env).
+      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-eu-north-1_LocalPool}
+      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-localclient}
       LOG_LEVEL: info
     ports:
       - '127.0.0.1:9000:8080'
