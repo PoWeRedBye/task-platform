@@ -156,8 +156,8 @@ terraform-plan: ## Plan against the real account (needs aws-login, terraform.tfv
 	terraform -chdir=$(TF_DIR) plan -input=false -out=$(TF_PLAN)
 
 .PHONY: aws-login
-aws-login: ## Log in with AWS IAM Identity Center (SSO) using AWS_PROFILE
-	aws sso login --profile $(AWS_PROFILE)
+aws-login: ## Log in to AWS through the console sign-in (aws login; temporary credentials) using AWS_PROFILE
+	aws login --profile $(AWS_PROFILE)
 	aws sts get-caller-identity --profile $(AWS_PROFILE)
 
 .PHONY: cost-check
