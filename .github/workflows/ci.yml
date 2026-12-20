@@ -122,6 +122,28 @@ jobs:
           # Placeholder so the static export compiles; Cloudflare Pages sets the real URL.
           NEXT_PUBLIC_API_URL: https://api.example.invalid
 
+  browser:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install Chromium
+        run: pnpm --filter @task-platform/web exec playwright install --with-deps chromium
+      # The production build (static export with its CSP) against a fake API and Cognito.
+      - run: pnpm --filter @task-platform/web e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
+
   api-types:
     name: API types up to date
     runs-on: ubuntu-24.04
@@ -250,6 +272,7 @@ jobs:
         typecheck,
         test,
         build,
+        browser,
         api-types,
         audit,
         workflow-lint,
@@ -370,3 +393,58 @@ jobs:
               --image-ids imageTag="$IMAGE_TAG" --query 'length(imageIds)' --output text \
               | xargs -I{} echo "deleted {} image(s) tagged $IMAGE_TAG"
           fi
+
+  live-browser-check:
+    name: Live browser check (Playwright)
+    needs: [deploy]
+    # Separate from the deploy job: a problem of the web build must not roll back the API.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # OIDC token for AWS (Cognito sign-in of the e2e user)
+    env:
+      FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          prepare: 'false'
+      - name: Install Chromium
+        run: pnpm --filter @task-platform/web exec playwright install --with-deps chromium
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: gha-browser-${{ github.run_id }}
+      - name: Browser check of the deployed site
+        env:
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_VERSION: ${{ github.sha }}
+          CI: 'true'
+        run: |
+          if [ -z "$E2E_USERNAME" ] || [ -z "$E2E_PASSWORD" ]; then
+            echo "::warning::E2E_USERNAME/E2E_PASSWORD secrets are not set; skipping the browser check"; exit 0
+          fi
+          apps/web/scripts/e2e-live-browser.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-live-report
+          path: apps/web/playwright-report
+          retention-days: 7
+      # Never leave test tasks behind (the spec deletes its task, this covers a failure half-way).
+      - name: Remove e2e test data
+        if: always()
+        env:
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+        run: |
+          if [ -z "$E2E_USERNAME" ]; then exit 0; fi
+          apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"

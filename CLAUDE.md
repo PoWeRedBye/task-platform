@@ -36,7 +36,8 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - `make install` · `make dev` (API :3000 + web :3001 against Atlas from `apps/api/.env`) · `make dev-local` (Mongo in Docker)
 - `make api-types` — regenerate `libs/api-types-generator` after API DTO/controller changes (`make api-types-check` = CI drift check). Swagger UI: http://localhost:3000/docs (local only).
-- `make verify` — format check, lint, knip (`make unused`: unused files/exports/dependencies), typecheck, tests + coverage, build, Terraform validate/test. Run before finishing any change.
+- `make verify` — format check, lint, knip (`make unused`: unused files/exports/dependencies), typecheck, tests + coverage, build, browser tests (`make e2e-web`), Terraform validate/test. Run before finishing any change.
+- `make e2e-web` — Playwright (`apps/web/e2e`): the production static export served with its `_headers` (real CSP) against a fake API and Cognito (`page.route`). Rebuilds `apps/web/out` with test URLs. `make e2e-web-live` checks the deployed site as the e2e user (CI job `live-browser-check` after deploy).
 - Single package: `pnpm --filter @task-platform/api test`, `... lint`, `... typecheck`
 - `make docker-build` / `make docker-run` / `make lambda-invoke URL_PATH=/tasks` — Lambda image under RIE.
 - Git hooks (husky): pre-commit = lint-staged (Prettier + ESLint on staged files), pre-push = format check, lint, typecheck, tests. Do not bypass with `--no-verify`.
@@ -81,6 +82,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - Backend coverage threshold 80% (statements/branches/functions/lines) enforced in `apps/api/jest.config.mjs`. Do not lower it or add exclusions to pass; only generated code and `main.ts` are excluded.
 - Unit tests never need MongoDB: mock `TasksRepository` / Prisma delegates; HTTP tests use `test/support/fakes.ts` `InMemoryTasksRepository`.
 - Web coverage threshold is also 80 % (`apps/web/jest.config.mjs`).
+- User-visible flows that cross the browser (redirects, storage, CSP, headers) get a Playwright test in `apps/web/e2e`; every test there fails on a CSP violation or uncaught error. Browser tests never call real services; the live spec (`e2e/live`) runs only after a deploy.
 - ESLint includes `eslint-plugin-sonarjs` recommended ("Sonar way", cognitive complexity ≤ 15): fix findings by simplifying code, do not disable rules.
 - No `any`, no disabled tests, no broad `eslint-disable`.
 

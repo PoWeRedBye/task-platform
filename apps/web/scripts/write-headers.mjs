@@ -1,8 +1,14 @@
 // Runs after `next build`: writes out/_headers (Cloudflare Pages response headers), with the
 // hashes of every inline script of the exported pages in the Content-Security-Policy.
+import nextEnv from '@next/env';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import { buildHeadersFile, inlineScriptHashes } from './security-headers.mjs';
+
+// Same env files and precedence as `next build` (.env.production.local, .env.local, ...; variables
+// already set in the environment win), so the CSP allows exactly the URLs the bundle calls.
+nextEnv.loadEnvConfig(fileURLToPath(new URL('..', import.meta.url)));
 
 const out = new URL('../out/', import.meta.url);
 const pages = readdirSync(out, { recursive: true, encoding: 'utf8' }).filter((path) =>

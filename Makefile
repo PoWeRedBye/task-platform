@@ -31,6 +31,7 @@ install: ## Install dependencies, build the generated API types, generate the Pr
 	pnpm --filter @task-platform/api-types-generator build
 	pnpm --filter @task-platform/api prisma:generate
 	@test -f apps/api/.env || cp apps/api/.env.example apps/api/.env
+	pnpm --filter @task-platform/web exec playwright install chromium
 	@test -f apps/web/.env.local || cp apps/web/.env.example apps/web/.env.local
 
 .PHONY: db-up
@@ -106,6 +107,14 @@ test: ## Run unit tests (no database needed)
 test-coverage: ## Run tests with coverage (API fails below 80%)
 	pnpm run test:coverage
 
+.PHONY: e2e-web
+e2e-web: ## Browser tests (Playwright): production web build with its CSP against a fake API and Cognito
+	pnpm --filter @task-platform/web e2e
+
+.PHONY: e2e-web-live
+e2e-web-live: ## Browser check of the deployed site as the e2e user (needs aws-login, E2E_USERNAME, E2E_PASSWORD)
+	apps/web/scripts/e2e-live-browser.sh
+
 .PHONY: format
 format: ## Format all files with Prettier
 	pnpm run format
@@ -117,7 +126,7 @@ build: ## Build all packages (web uses NEXT_PUBLIC_API_URL from apps/web/.env.lo
 .PHONY: verify
 verify: ## Run every local quality gate: format, lint, types, tests+coverage, build, Terraform
 	pnpm run format:check
-	$(MAKE) lint unused typecheck test-coverage build terraform-validate
+	$(MAKE) lint unused typecheck test-coverage build e2e-web terraform-validate
 
 ##@ Docker / Lambda runtime (local)
 

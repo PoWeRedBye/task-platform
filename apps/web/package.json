@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3001",
-    "build": "next build && node scripts/write-headers.mjs",
+    "build": "next build && node scripts/write-headers.mjs && node scripts/write-version.mjs",
     "start": "npx --yes serve@14 out -l 3001",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "jest",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "e2e": "playwright test --project=browser",
+    "e2e:live": "E2E_LIVE=1 playwright test --project=live"
   },
   "dependencies": {
     "@task-platform/api-types-generator": "workspace:*",
@@ -20,6 +22,8 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@next/env": "16.5.3",
+    "@playwright/test": "1.66.1",
     "@task-platform/eslint-config": "workspace:*",
     "@task-platform/tsconfig": "workspace:*",
     "@testing-library/jest-dom": "8.0.0",

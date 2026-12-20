@@ -6,7 +6,8 @@
       "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.mjs"]
     },
     "apps/web": {
-      "project": ["src/**/*.{ts,tsx}", "test/**/*.ts", "scripts/**/*.mjs"]
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.ts", "e2e/**/*.ts", "scripts/**/*.mjs"],
+      "entry": ["scripts/*.mjs"]
     },
     "libs/api-types-generator": {
       "ignore": ["src/task-platform-open-api-schema.ts"]

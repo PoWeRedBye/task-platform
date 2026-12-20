@@ -12,6 +12,8 @@
     "jest.env.ts",
     "jest.setup.ts",
     "test",
+    "e2e",
+    "playwright.config.ts",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],
