@@ -207,6 +207,7 @@ Invalid or missing API configuration fails at startup with variable names only (
 make test            # all unit tests
 make test-coverage   # with coverage; the API fails below 80 %
 make lint            # ESLint (typescript-eslint strict type-checked for API and web, next/core-web-vitals, Sonar way)
+make unused          # knip: unused files, exports, types and dependencies
 make typecheck       # tsc --noEmit everywhere
 make build           # production builds
 make verify          # all of the above + Prettier check + Terraform validate/test
@@ -331,7 +332,7 @@ House rules on top of that (`libs/eslint-config/src/conventions.js`, partly take
 - async handlers are allowed in JSX attributes (`no-misused-promises` with `checksVoidReturn.attributes: false`);
 - in the API, other folders are imported through their `index.js` barrel (`no-restricted-imports`).
 
-Everything a module exports must be imported by another production module (the only exception is `configureApp`, shared with the e2e suite).
+Everything a module exports must be imported by another production module (the only exception is `configureApp`, shared with the e2e suite). [knip](https://knip.dev) enforces this together with unused files and dependencies (`make unused`, the `Unused code (knip)` CI job; config in `knip.json`, the generated OpenAPI types are excluded).
 
 ### Repository access control
 
@@ -381,7 +382,7 @@ Deployment is off until the repository variable **`DEPLOY_ENABLED`** is `true` (
 
 Preview branches: **None** (Settings → Builds → Branch control). Previews could not reach the API anyway (CORS) and would only spend the 500 free builds a month.
 
-**Security headers.** `pnpm --filter @task-platform/web build` ends with `scripts/write-headers.mjs`, which writes `out/_headers` for Cloudflare Pages: a Content-Security-Policy whose `connect-src` allows only the API origin (`NEXT_PUBLIC_API_URL`) and the Cognito domain (`NEXT_PUBLIC_COGNITO_DOMAIN`, for the token exchange), `frame-ancestors 'none'` / `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and a one-year immutable cache for `/_next/static/*`. `script-src` keeps `'unsafe-inline'` because the Next.js static export bootstraps with inline scripts and a static host cannot issue nonces; no third-party script source is allowed.
+**Security headers.** `pnpm --filter @task-platform/web build` ends with `scripts/write-headers.mjs`, which writes `out/_headers` for Cloudflare Pages: a Content-Security-Policy whose `connect-src` allows only the API origin (`NEXT_PUBLIC_API_URL`) and the Cognito domain (`NEXT_PUBLIC_COGNITO_DOMAIN`, for the token exchange), `frame-ancestors 'none'` / `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and a one-year immutable cache for `/_next/static/*`. There is no `'unsafe-inline'`. The Next.js static export bootstraps React with inline scripts and a static host cannot issue per-request nonces, so the script reads every exported page after `next build` and allows exactly those inline scripts by their SHA-256 hashes (`script-src 'self' 'sha256-…'`). Cloudflare Pages builds the site and writes `_headers` in the same build, so the hashes always match the deployed HTML. `style-src` is `'self'` only: the app uses its own 404 page (`src/app/not-found.tsx`) because Next's default one ships inline styles. No third-party script or style source is allowed. Checked in headless Chrome against the exported site served with this header: no CSP violations, and with the hashes removed the app fails to start, as it should.
 
 Then add the Pages URL (for example `https://task-platform.pages.dev`, plus any custom domain) to `cors_allowed_origins` and apply. Preview deployments use different origins (`<hash>.task-platform.pages.dev`), so they are blocked by CORS unless you add them explicitly. That is deliberate: Function URL CORS does not support wildcard subdomains.
 

@@ -52,6 +52,20 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm run lint
 
+  unused:
+    # knip: unused files, exports, types and dependencies across the workspace.
+    name: Unused code (knip)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm run unused
+
   typecheck:
     name: Typecheck (tsc)
     runs-on: ubuntu-24.04
@@ -222,7 +236,19 @@ jobs:
     name: CI passed
     if: always()
     needs:
-      [format, lint, typecheck, test, build, api-types, audit, workflow-lint, terraform, docker]
+      [
+        format,
+        lint,
+        unused,
+        typecheck,
+        test,
+        build,
+        api-types,
+        audit,
+        workflow-lint,
+        terraform,
+        docker,
+      ]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}

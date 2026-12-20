@@ -90,6 +90,10 @@ github-verify: ## Read-only report of GITHUB_REPO's protection settings
 lint: ## Run ESLint in all packages
 	pnpm run lint
 
+.PHONY: unused
+unused: ## Find unused files, exports and dependencies (knip)
+	pnpm run unused
+
 .PHONY: typecheck
 typecheck: ## Type-check all packages
 	pnpm run typecheck
@@ -113,7 +117,7 @@ build: ## Build all packages (web uses NEXT_PUBLIC_API_URL from apps/web/.env.lo
 .PHONY: verify
 verify: ## Run every local quality gate: format, lint, types, tests+coverage, build, Terraform
 	pnpm run format:check
-	$(MAKE) lint typecheck test-coverage build terraform-validate
+	$(MAKE) lint unused typecheck test-coverage build terraform-validate
 
 ##@ Docker / Lambda runtime (local)
 

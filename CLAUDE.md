@@ -34,7 +34,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - `make install` · `make dev` (API :3000 + web :3001 against Atlas from `apps/api/.env`) · `make dev-local` (Mongo in Docker)
 - `make api-types` — regenerate `libs/api-types-generator` after API DTO/controller changes (`make api-types-check` = CI drift check). Swagger UI: http://localhost:3000/docs (local only).
-- `make verify` — format check, lint, typecheck, tests + coverage, build, Terraform validate/test. Run before finishing any change.
+- `make verify` — format check, lint, knip (`make unused`: unused files/exports/dependencies), typecheck, tests + coverage, build, Terraform validate/test. Run before finishing any change.
 - Single package: `pnpm --filter @task-platform/api test`, `... lint`, `... typecheck`
 - `make docker-build` / `make docker-run` / `make lambda-invoke URL_PATH=/tasks` — Lambda image under RIE.
 - Git hooks (husky): pre-commit = lint-staged (Prettier + ESLint on staged files), pre-push = format check, lint, typecheck, tests. Do not bypass with `--no-verify`.
@@ -57,7 +57,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 ## Code conventions (API and web)
 
-- Export only what another production module imports. Types used in exported signatures stay exported. `configureApp` is the one export kept for tests (the e2e suite builds the same HTTP stack with fakes).
+- Export only what another production module imports (knip fails CI otherwise). Types used in exported signatures stay exported. `configureApp` is the one export kept for tests (the e2e suite builds the same HTTP stack with fakes).
 - No code that exists only for tests: no optional constructor/function parameters or component props whose only purpose is injecting fakes, no `resetForTests`-style functions. Tests replace boundaries instead: `jest.mock('@/lib/browser')` / `jest.mock('@/lib/api-client')` in the web app, `jest.spyOn` (stdout, `process.hrtime.bigint`, `crypto.randomUUID`, `CognitoJwtVerifier.create`), the global `fetch`, Nest `overrideProvider`, and fresh module imports (`jest.resetModules()` + `await import()`) for module state.
 - Imports are as short as possible: in the API another folder is imported through its `index.js` barrel (`'../services/index.js'`, enforced by `no-restricted-imports`; files of the same folder import each other directly, every layer folder has a barrel); in the web app use `@/…` for `src` and `@test/…` for `test`.
 - Types are imported and exported on their own line (`import type { X } from 'm'` next to `import { y } from 'm'`); `import { type X, y }` is a lint error.
@@ -69,6 +69,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - No props that only pass something down for another component's sake; read build-time config where it is used (`readAuthConfig()`), and keep effects of the browser (navigation) in `lib/browser.ts`.
 - Pass async event handlers directly (`onClick={handleDelete}`); such a handler must catch its own errors.
 - A component renders one thing: lists render list items only; loading, error and empty states are their own components (`LoadingPanel`, `ErrorPanel`, `EmptyState`) chosen by the parent.
+- CSP has no `'unsafe-inline'`: `scripts/write-headers.mjs` hashes the inline scripts of the export into `script-src`, `style-src` is `'self'`. Never add inline `<style>`/`style="…"` in HTML or third-party scripts; React `style` props are fine (set via the DOM).
 - Web lint is type-aware (`strictTypeChecked`, same as the API).
 
 ## Testing

@@ -1,7 +1,7 @@
 import nextJest from 'next/jest.js';
 
 // next/jest wires SWC, CSS/asset mocks and .env loading the same way Next builds the app.
-const createJestConfig = nextJest({ dir: './' });
+const createJestConfig = nextJest({ dir: import.meta.dirname });
 
 /** @type {import('jest').Config} */
 const config = {

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "workspaces": {
+    "apps/api": {
+      "entry": ["src/main.ts", "src/lambda.ts", "scripts/*.mjs"],
+      "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.mjs"]
+    },
+    "apps/web": {
+      "project": ["src/**/*.{ts,tsx}", "test/**/*.ts", "scripts/**/*.mjs"]
+    },
+    "libs/api-types-generator": {
+      "ignore": ["src/task-platform-open-api-schema.ts"]
+    }
+  }
+}

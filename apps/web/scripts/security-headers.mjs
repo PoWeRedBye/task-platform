@@ -1,24 +1,43 @@
 // Builds the Cloudflare Pages `_headers` file for the static export.
 // Kept free of I/O so it can be unit tested; scripts/write-headers.mjs writes it to out/_headers.
+import { createHash } from 'node:crypto';
 
 const DEFAULT_API_URL = 'http://localhost:3000';
 
+// Inline <script> elements: no src attribute. Next.js static export bootstraps React with them.
+const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g;
+
+/**
+ * CSP source expressions ('sha256-…') for the inline scripts of one HTML page.
+ * @param {string} html exported page
+ * @returns {string[]}
+ */
+export function inlineScriptHashes(html) {
+  return [...html.matchAll(INLINE_SCRIPT)]
+    .map(([, body]) => body)
+    .filter((body) => body.length > 0)
+    .map((body) => `'sha256-${createHash('sha256').update(body, 'utf8').digest('base64')}'`);
+}
+
 /**
  * @param {string | undefined} apiUrl NEXT_PUBLIC_API_URL used for the build
- * @param {string | undefined} [cognitoDomain] NEXT_PUBLIC_COGNITO_DOMAIN (token endpoint host)
+ * @param {string | undefined} cognitoDomain NEXT_PUBLIC_COGNITO_DOMAIN (token endpoint host)
+ * @param {readonly string[]} scriptHashes hashes of every inline script in the export
  * @returns {string} contents of the `_headers` file
  */
-export function buildHeadersFile(apiUrl, cognitoDomain) {
+export function buildHeadersFile(apiUrl, cognitoDomain, scriptHashes) {
   const apiOrigin = new URL(apiUrl || DEFAULT_API_URL).origin;
   // The browser exchanges the sign-in code for tokens at <cognito domain>/oauth2/token.
   const peers = cognitoDomain ? [apiOrigin, new URL(cognitoDomain).origin] : [apiOrigin];
+  const hashes = [...new Set(scriptHashes)].sort();
 
   const csp = [
     "default-src 'self'",
-    // Next.js static export bootstraps React with inline <script> tags and a static site cannot
-    // issue per-request nonces, so inline scripts must be allowed. No third-party scripts are.
-    "script-src 'self' 'unsafe-inline'",
-    "style-src 'self' 'unsafe-inline'",
+    // A static site cannot issue per-request nonces, so the inline bootstrap scripts of the
+    // export are allowed by their exact hashes (computed from out/ after `next build`).
+    // No 'unsafe-inline' and no third-party scripts.
+    ['script-src', "'self'", ...hashes].join(' '),
+    "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
     // Network peers: the task API (Lambda Function URL) and Cognito's token endpoint.
