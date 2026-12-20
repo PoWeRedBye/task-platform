@@ -26,8 +26,8 @@ afterEach(() => {
 });
 
 /** openapi-fetch calls fetch with a single Request object. */
-function sentRequest(fetchMock: FetchMock): Request {
-  const request = fetchMock.mock.calls[0]?.[0];
+function sentRequest(fetchMock: FetchMock, call = 0): Request {
+  const request = fetchMock.mock.calls[call]?.[0];
   if (!(request instanceof Request)) throw new Error('expected fetch to receive a Request');
   return request;
 }
@@ -159,12 +159,18 @@ describe('createApiClient', () => {
 });
 
 describe('createApiClient with auth', () => {
+  function authWith(token: string | null, renewed: string | null = null) {
+    return {
+      getAccessToken: jest.fn(() => token),
+      renewAccessToken: jest.fn<Promise<string | null>, [string]>().mockResolvedValue(renewed),
+    };
+  }
+  const unauthorized = () =>
+    jsonResponse(401, { statusCode: 401, error: 'Unauthorized', message: 'Invalid token' });
+
   it('sends the access token as a bearer token', async () => {
     const fetchMock = mockFetch().mockResolvedValue(jsonResponse(200, []));
-    const client = createApiClient({
-      getAccessToken: () => 'abc.def.ghi',
-      onUnauthorized: jest.fn(),
-    });
+    const client = createApiClient(authWith('abc.def.ghi'));
 
     await client.listTasks();
     expect(sentRequest(fetchMock).headers.get('authorization')).toBe('Bearer abc.def.ghi');
@@ -172,36 +178,58 @@ describe('createApiClient with auth', () => {
 
   it('sends no Authorization header while signed out', async () => {
     const fetchMock = mockFetch().mockResolvedValue(jsonResponse(200, { status: 'ok', uptime: 1 }));
-    const onUnauthorized = jest.fn();
-    const client = createApiClient({ getAccessToken: () => null, onUnauthorized });
+    const client = createApiClient(authWith(null));
 
     await client.getHealth();
     expect(sentRequest(fetchMock).headers.has('authorization')).toBe(false);
   });
 
-  it('does not report a 401 for a request sent without a token', async () => {
-    const fetchMock = mockFetch().mockResolvedValue(jsonResponse(401, { statusCode: 401 }));
-    const onUnauthorized = jest.fn();
-    const client = createApiClient({ getAccessToken: () => null, onUnauthorized });
+  it('does not try to renew after a 401 for a request sent without a token', async () => {
+    const fetchMock = mockFetch().mockResolvedValue(unauthorized());
+    const auth = authWith(null);
+    const client = createApiClient(auth);
 
     await expect(client.listTasks()).rejects.toMatchObject({ status: 401 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(onUnauthorized).not.toHaveBeenCalled();
+    expect(auth.renewAccessToken).not.toHaveBeenCalled();
   });
 
-  it('reports a rejected token and throws a session-expired error', async () => {
-    mockFetch().mockResolvedValue(
-      jsonResponse(401, { statusCode: 401, error: 'Unauthorized', message: 'Invalid token' }),
-    );
-    const onUnauthorized = jest.fn();
-    const client = createApiClient({ getAccessToken: () => 'expired', onUnauthorized });
+  it('renews a rejected token and retries the request once with the new one', async () => {
+    const fetchMock = mockFetch()
+      .mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(jsonResponse(201, { id: '1', title: 'Buy milk', createdAt: 'now' }));
+    const auth = authWith('expired', 'fresh');
+    const client = createApiClient(auth);
+
+    await expect(client.createTask({ title: 'Buy milk' })).resolves.toMatchObject({ id: '1' });
+
+    expect(auth.renewAccessToken).toHaveBeenCalledWith('expired');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const retry = sentRequest(fetchMock, 1);
+    expect(retry.headers.get('authorization')).toBe('Bearer fresh');
+    await expect(retry.json()).resolves.toEqual({ title: 'Buy milk' });
+  });
+
+  it('throws a session-expired error when the session cannot be renewed', async () => {
+    const fetchMock = mockFetch().mockResolvedValue(unauthorized());
+    const client = createApiClient(authWith('expired', null));
 
     await expect(client.listTasks()).rejects.toMatchObject({
       status: 401,
       message: 'Your session has expired. Please sign in again.',
     });
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
-    // The rejected token, so a newer session is not dropped by a late 401.
-    expect(onUnauthorized).toHaveBeenCalledWith('expired');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry a second time when the renewed token is rejected too', async () => {
+    const fetchMock = mockFetch()
+      .mockResolvedValueOnce(unauthorized())
+      .mockResolvedValueOnce(unauthorized());
+    const auth = authWith('expired', 'fresh');
+    const client = createApiClient(auth);
+
+    await expect(client.listTasks()).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(auth.renewAccessToken).toHaveBeenCalledTimes(1);
   });
 });

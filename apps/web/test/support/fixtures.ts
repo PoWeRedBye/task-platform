@@ -2,8 +2,6 @@ import type { HealthResponse, TaskDto } from '@task-platform/api-types-generator
 import { HealthStatus } from '@task-platform/api-types-generator';
 
 import type { ApiClient } from '@/lib/api-client';
-import type { Session } from '@/lib/auth';
-import { SESSION_KEY } from '@/lib/auth';
 import type { AuthConfig } from '@/lib/auth-config';
 
 /** Same values as jest.env.ts. */
@@ -32,29 +30,25 @@ function base64UrlJson(value: unknown): string {
 }
 
 /** Unsigned JWT-shaped ID token; the web app only reads its claims for display. */
-export function makeIdToken(claims: Record<string, unknown>): string {
+function makeIdToken(claims: Record<string, unknown>): string {
   return `${base64UrlJson({ alg: 'RS256' })}.${base64UrlJson(claims)}.signature`;
 }
 
-export function makeSession(overrides: Partial<Session> = {}): Session {
-  return {
-    accessToken: 'access-1',
-    idToken: makeIdToken({ email: 'ann@example.com' }),
-    expiresAt: Date.now() + 3_600_000,
-    email: 'ann@example.com',
-    ...overrides,
-  };
-}
+/** sessionStorage key of the refresh token (the tab's sign-in). */
+export const REFRESH_TOKEN_KEY = 'task-platform.refresh-token';
 
-export function storeSession(session: Session): void {
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-}
-
-/** Simulates another tab changing the stored session (the browser fires `storage` events). */
-export function changeSessionInAnotherTab(session: Session | null): void {
-  if (session) storeSession(session);
-  else localStorage.removeItem(SESSION_KEY);
-  window.dispatchEvent(new StorageEvent('storage', { key: SESSION_KEY }));
+/** Token endpoint reply as Cognito sends it for a user. */
+export function tokenReply(
+  accessToken: string,
+  refreshToken: string | null,
+  claims: Record<string, unknown> = { sub: 'user-ann', email: 'ann@example.com' },
+): Response {
+  return jsonReply(true, {
+    access_token: accessToken,
+    id_token: makeIdToken(claims),
+    expires_in: 3600,
+    ...(refreshToken ? { refresh_token: refreshToken } : {}),
+  });
 }
 
 /** Minimal fetch Response for code that reads only `ok` and `json()` (jsdom has no Response). */

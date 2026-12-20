@@ -36,10 +36,10 @@ interface ApiClientAuth {
   /** Current access token, or null when signed out (the request is then sent without one). */
   getAccessToken: () => string | null;
   /**
-   * Called with the token the API rejected (expired or revoked), before the error is thrown.
-   * The token lets the caller ignore a late 401 for a session that has already been replaced.
+   * Called with the token the API rejected (expired or revoked). Resolves to a renewed token to
+   * retry the request with once, or to null when the user has to sign in again.
    */
-  onUnauthorized: (rejectedToken: string) => void;
+  renewAccessToken: (rejectedToken: string) => Promise<string | null>;
 }
 
 /** The part of an openapi-fetch result this client needs (success and error variants both fit). */
@@ -65,15 +65,16 @@ export function createApiClient(auth?: ApiClientAuth): ApiClient {
     fetch: (request) => fetch(request),
   });
 
-  async function send<T>(perform: Perform<T>, callerSignal?: AbortSignal): Promise<T> {
-    const timeout = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
-    const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
-    const token = auth?.getAccessToken() ?? null;
+  async function attempt<T>(
+    perform: Perform<T>,
+    signal: AbortSignal,
+    timeout: AbortSignal,
+    callerSignal: AbortSignal | undefined,
+    token: string | null,
+  ): Promise<FetchResult<T>> {
     const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
-
-    let result: FetchResult<T>;
     try {
-      result = await perform({ signal, headers });
+      return await perform({ signal, headers });
     } catch (error) {
       if (callerSignal?.aborted) throw error;
       throw new ApiError(
@@ -83,8 +84,21 @@ export function createApiClient(auth?: ApiClientAuth): ApiClient {
         null,
       );
     }
+  }
 
-    if (result.response.status === 401 && token) auth?.onUnauthorized(token);
+  async function send<T>(perform: Perform<T>, callerSignal?: AbortSignal): Promise<T> {
+    const timeout = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
+    const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+    const token = auth?.getAccessToken() ?? null;
+
+    let result = await attempt(perform, signal, timeout, callerSignal, token);
+    if (result.response.status === 401 && token && auth) {
+      // The token expired or was revoked: renew once and retry with the new token.
+      const renewed = await auth.renewAccessToken(token);
+      if (renewed && renewed !== token) {
+        result = await attempt(perform, signal, timeout, callerSignal, renewed);
+      }
+    }
     if (!result.response.ok) throw toApiError(result.response, result.error);
     // Typed by the generated paths; undefined only for 204 No Content (deleteTask).
     return result.data as T;

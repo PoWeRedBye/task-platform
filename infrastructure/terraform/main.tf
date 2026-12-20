@@ -121,7 +121,8 @@ resource "aws_iam_role_policy" "lambda_logs" {
 # ---------------------------------------------------------------------------
 # Database connection string: SSM Parameter Store SecureString (standard tier and the AWS managed
 # key aws/ssm, both free). value_wo is write-only, so the secret is in neither the state nor the
-# Lambda configuration. To change it: TF_VAR_database_url=... and database_url_version + 1.
+# Lambda configuration. Every plan needs TF_VAR_database_url; SSM is written only when
+# database_url_version changes (bump it after a password change).
 # ---------------------------------------------------------------------------
 resource "aws_ssm_parameter" "database_url" {
   name             = "/${var.project_name}/${var.environment}/database-url"
@@ -130,13 +131,6 @@ resource "aws_ssm_parameter" "database_url" {
   tier             = "Standard"
   value_wo         = var.database_url
   value_wo_version = var.database_url_version
-
-  lifecycle {
-    precondition {
-      condition     = var.database_url != null || var.database_url_version == 1
-      error_message = "Set TF_VAR_database_url when changing database_url_version."
-    }
-  }
 }
 
 # Decrypting with the AWS managed key aws/ssm needs no KMS statement: its key policy allows any

@@ -1,21 +1,14 @@
 import { webcrypto } from 'node:crypto';
 
-import {
-  changeSessionInAnotherTab,
-  jsonReply,
-  makeIdToken,
-  makeSession,
-  storeSession,
-  testAuthConfig,
-} from '@test/support/fixtures';
+import { REFRESH_TOKEN_KEY, jsonReply, testAuthConfig, tokenReply } from '@test/support/fixtures';
 
 import type { SignInMode } from './auth';
 import {
   AuthError,
-  SESSION_KEY,
-  clearSession,
   completeSignIn,
-  parseSession,
+  hasRefreshToken,
+  removeLegacySession,
+  renewSession,
   signOut,
   startSignIn,
 } from './auth';
@@ -110,54 +103,51 @@ describe('startSignIn', () => {
   });
 });
 
+function sentForm(call = 0): Record<string, string> {
+  const body = fetchMock.mock.calls[call]?.[1]?.body;
+  return Object.fromEntries(new URLSearchParams(typeof body === 'string' ? body : ''));
+}
+
 describe('completeSignIn', () => {
   async function beginAndReturn(extra: Record<string, string> = { code: 'code-1' }): Promise<void> {
     const state = (await begin()).searchParams.get('state') ?? '';
     returnFromCognito({ state, ...extra });
   }
 
-  it('exchanges the code with the verifier and stores the session', async () => {
-    jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+  it('exchanges the code with the verifier and keeps only the refresh token', async () => {
     await beginAndReturn();
     const verifier = (
       JSON.parse(sessionStorage.getItem('task-platform.pending-sign-in') ?? '{}') as {
         verifier: string;
       }
     ).verifier;
-    const idToken = makeIdToken({ email: 'ïñés@example.com' });
-    fetchMock.mockResolvedValue(
-      jsonReply(true, { access_token: 'access-1', id_token: idToken, expires_in: 3600 }),
-    );
+    fetchMock.mockResolvedValue(tokenReply('access-1', 'refresh-1'));
 
-    const session = await completeSignIn(testAuthConfig);
+    await completeSignIn(testAuthConfig);
 
-    expect(session).toEqual({
-      accessToken: 'access-1',
-      idToken,
-      expiresAt: 1_000_000 + 3_600_000,
-      email: 'ïñés@example.com',
-    });
-    expect(JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null')).toEqual(session);
+    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-1');
+    // Access and ID tokens are never written to storage.
+    for (const storage of [localStorage, sessionStorage]) {
+      const values = Array.from({ length: storage.length }, (_, i) =>
+        storage.getItem(storage.key(i) ?? ''),
+      );
+      expect(values.join()).not.toContain('access-1');
+    }
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe(`${testAuthConfig.domain}/oauth2/token`);
     expect(init?.method).toBe('POST');
-    expect(
-      Object.fromEntries(new URLSearchParams(typeof init?.body === 'string' ? init.body : '')),
-    ).toEqual({
+    expect(sentForm()).toEqual({
       grant_type: 'authorization_code',
       client_id: 'client123',
       code: 'code-1',
       redirect_uri: 'http://localhost/auth/callback/',
       code_verifier: verifier,
     });
-    jest.restoreAllMocks();
   });
 
   it('can be used only once (the pending sign-in is consumed)', async () => {
     await beginAndReturn();
-    fetchMock.mockResolvedValue(
-      jsonReply(true, { access_token: 'a', id_token: 'x.e30.y', expires_in: 60 }),
-    );
+    fetchMock.mockResolvedValue(tokenReply('a', 'r'));
     await completeSignIn(testAuthConfig);
 
     await expect(signInError()).resolves.toEqual(new AuthError(INVALID_LINK));
@@ -213,6 +203,11 @@ describe('completeSignIn', () => {
       'Sign-in failed. Please try again.',
     ],
     [
+      'the token endpoint fails',
+      () => Promise.resolve(jsonReply(false, { error: 'server_error' })),
+      'Sign-in failed. Please try again.',
+    ],
+    [
       'the reply is not JSON',
       () =>
         Promise.resolve({
@@ -226,33 +221,123 @@ describe('completeSignIn', () => {
       () => Promise.resolve(jsonReply(true, { access_token: 'a' })),
       'Sign-in failed. Please try again.',
     ],
+    [
+      'no refresh token is returned',
+      () => Promise.resolve(tokenReply('a', null)),
+      'Sign-in failed. Please try again.',
+    ],
+    [
+      'the ID token has no subject',
+      () => Promise.resolve(tokenReply('a', 'r', { email: 'ann@example.com' })),
+      'Sign-in failed. Please try again.',
+    ],
   ])('shows a safe message when %s', async (_case, reply, message) => {
     await beginAndReturn();
     fetchMock.mockImplementation(reply);
     await expect(signInError()).resolves.toEqual(new AuthError(message));
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(hasRefreshToken()).toBe(false);
+  });
+});
+
+describe('renewSession', () => {
+  it('resolves to null without a refresh token, without calling Cognito', async () => {
+    await expect(renewSession(testAuthConfig)).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('trades the refresh token for a session and keeps the rotated one', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockResolvedValue(tokenReply('access-2', 'refresh-2'));
+
+    const session = await renewSession(testAuthConfig);
+
+    expect(session).toEqual({
+      accessToken: 'access-2',
+      expiresAt: 1_000_000 + 3_600_000,
+      userId: 'user-ann',
+      email: 'ann@example.com',
+    });
+    expect(sentForm()).toEqual({
+      grant_type: 'refresh_token',
+      refresh_token: 'refresh-1',
+      client_id: 'client123',
+    });
+    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-2');
+    jest.restoreAllMocks();
+  });
+
+  it('stores nothing when the user signed out while the renewal was in flight', async () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockImplementationOnce(() => {
+      sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+      return Promise.resolve(tokenReply('access-2', 'refresh-2'));
+    });
+
+    await expect(renewSession(testAuthConfig)).resolves.toBeNull();
+    expect(hasRefreshToken()).toBe(false);
+  });
+
+  it('keeps the refresh token when Cognito does not rotate it', async () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockResolvedValue(tokenReply('access-2', null));
+    await renewSession(testAuthConfig);
+    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-1');
+  });
+
+  it('forgets a refresh token that Cognito no longer accepts', async () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockResolvedValue(jsonReply(false, { error: 'invalid_grant' }));
+
+    await expect(renewSession(testAuthConfig)).resolves.toBeNull();
+    expect(hasRefreshToken()).toBe(false);
+  });
+
+  it('keeps the refresh token when Cognito cannot be reached', async () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await expect(renewSession(testAuthConfig)).rejects.toEqual(
+      new AuthError('Cannot reach the sign-in service. Check your connection.'),
+    );
+    expect(hasRefreshToken()).toBe(true);
   });
 
   it.each([
-    ['has no email claim', makeIdToken({ sub: 'u1' })],
+    ['has no email claim', { sub: 'u1' }],
+    ['has a non-string email', { sub: 'u1', email: 42 }],
+  ])('returns no email when the ID token %s', async (_case, claims) => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockResolvedValue(tokenReply('a', 'r', claims));
+    await expect(renewSession(testAuthConfig)).resolves.toMatchObject({ email: null });
+  });
+
+  it.each([
     ['has no payload', 'header-only'],
     ['has a payload that is not JSON', 'x.bm90LWpzb24.y'],
-  ])('stores the session without an email when the ID token %s', async (_case, idToken) => {
-    await beginAndReturn();
+  ])('fails when the ID token %s', async (_case, idToken) => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
     fetchMock.mockResolvedValue(
       jsonReply(true, { access_token: 'a', id_token: idToken, expires_in: 60 }),
     );
-    await expect(completeSignIn(testAuthConfig)).resolves.toMatchObject({ email: null });
+    await expect(renewSession(testAuthConfig)).rejects.toEqual(
+      new AuthError('Sign-in failed. Please try again.'),
+    );
   });
 });
 
 describe('signOut', () => {
-  it('clears the session and ends the Cognito session', () => {
-    storeSession(makeSession());
+  it('revokes and forgets the refresh token, then ends the Cognito session', () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockResolvedValue(jsonReply(true, {}));
 
     signOut(testAuthConfig);
 
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(hasRefreshToken()).toBe(false);
+    const [revokeUrl, init] = fetchMock.mock.calls[0] ?? [];
+    expect(revokeUrl).toBe(`${testAuthConfig.domain}/oauth2/revoke`);
+    expect(init?.keepalive).toBe(true);
+    expect(sentForm()).toEqual({ token: 'refresh-1', client_id: 'client123' });
     const url = new URL(navigateMock.mock.calls[0]?.[0] ?? '');
     expect(`${url.origin}${url.pathname}`).toBe(`${testAuthConfig.domain}/logout`);
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -260,42 +345,28 @@ describe('signOut', () => {
       logout_uri: 'http://localhost/',
     });
   });
-});
 
-describe('parseSession', () => {
-  it('returns a valid session', () => {
-    const session = makeSession();
-    expect(parseSession(JSON.stringify(session))).toEqual(session);
+  it('still signs out when the revocation request fails', async () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    signOut(testAuthConfig);
+    await Promise.resolve();
+
+    expect(navigateMock).toHaveBeenCalledTimes(1);
   });
 
-  it('treats a session that expires within 30 seconds as expired', () => {
-    expect(
-      parseSession(JSON.stringify(makeSession({ expiresAt: Date.now() + 29_000 }))),
-    ).toBeNull();
-    expect(
-      parseSession(JSON.stringify(makeSession({ expiresAt: Date.now() + 60_000 }))),
-    ).not.toBeNull();
-  });
-
-  it.each([
-    ['malformed JSON', '{oops'],
-    ['missing tokens', JSON.stringify({ expiresAt: Date.now() + 3_600_000 })],
-    ['a non-numeric expiry', JSON.stringify({ ...makeSession(), expiresAt: 'later' })],
-  ])('returns null for %s', (_case, raw) => {
-    expect(parseSession(raw)).toBeNull();
-  });
-
-  it('drops a non-string email', () => {
-    expect(parseSession(JSON.stringify({ ...makeSession(), email: 42 }))).toMatchObject({
-      email: null,
-    });
+  it('skips revocation without a refresh token', () => {
+    signOut(testAuthConfig);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(navigateMock).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('clearSession', () => {
-  it('removes the stored session', () => {
-    changeSessionInAnotherTab(makeSession());
-    clearSession();
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+describe('removeLegacySession', () => {
+  it('removes tokens stored in localStorage by earlier versions', () => {
+    localStorage.setItem('task-platform.session', '{"accessToken":"old"}');
+    removeLegacySession();
+    expect(localStorage.getItem('task-platform.session')).toBeNull();
   });
 });

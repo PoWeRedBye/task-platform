@@ -1,10 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 
-import { SESSION_KEY, startSignIn } from '@/lib/auth';
+import { startSignIn } from '@/lib/auth';
 import { navigateTo, replaceLocation } from '@/lib/browser';
 
-import { jsonReply, testAuthConfig } from '@test/support/fixtures';
+import { REFRESH_TOKEN_KEY, testAuthConfig, tokenReply } from '@test/support/fixtures';
 
 import { AuthCallback } from './auth-callback';
 
@@ -39,9 +39,7 @@ afterEach(() => {
 describe('AuthCallback', () => {
   it('completes the sign-in once, even under StrictMode, and returns to the task list', async () => {
     await returnFromCognito({ code: 'code-1' });
-    fetchMock.mockResolvedValue(
-      jsonReply(true, { access_token: 'a', id_token: 'x.e30.y', expires_in: 3600 }),
-    );
+    fetchMock.mockResolvedValue(tokenReply('a', 'refresh-1'));
 
     render(
       <StrictMode>
@@ -54,7 +52,7 @@ describe('AuthCallback', () => {
       expect(replaceMock).toHaveBeenCalledWith('/');
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(SESSION_KEY)).not.toBeNull();
+    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-1');
   });
 
   it('shows the sign-in error and a way back', async () => {

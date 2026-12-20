@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 
 import { AccountBar } from '@/components/account-bar';
+import { LoadingPanel } from '@/components/loading-panel';
 import { SignedOutPanel } from '@/components/signed-out-panel';
 import { TaskBoard } from '@/components/task-board';
 import { useAuth } from '@/hooks/use-auth';
@@ -15,15 +16,16 @@ interface AuthenticatedAppProps {
 
 /** Signed-out welcome panel, or the signed-in user's account bar and tasks. */
 export function AuthenticatedApp({ config }: Readonly<AuthenticatedAppProps>) {
-  const { status, session, notice, signIn, signOut, expire } = useAuth(config);
-  const accessToken = session?.accessToken ?? null;
-  // A new client per token, so the task list reloads after sign-in.
+  const { status, session, notice, signIn, signOut, getAccessToken, renewAccessToken } =
+    useAuth(config);
+  // One client for the whole session: it reads the current token per request, so a renewed
+  // token is picked up without reloading the task list.
   const client = useMemo(
-    () => createApiClient({ getAccessToken: () => accessToken, onUnauthorized: expire }),
-    [accessToken, expire],
+    () => createApiClient({ getAccessToken, renewAccessToken }),
+    [getAccessToken, renewAccessToken],
   );
 
-  if (status === 'loading') return null;
+  if (status === 'loading') return <LoadingPanel label="Loading…" />;
   if (!session) {
     return (
       <SignedOutPanel notice={notice} googleEnabled={config.googleEnabled} onSignIn={signIn} />
@@ -32,9 +34,9 @@ export function AuthenticatedApp({ config }: Readonly<AuthenticatedAppProps>) {
   return (
     <>
       <AccountBar email={session.email} onSignOut={signOut} />
-      {/* Keyed by token: another user signing in (e.g. in another tab) starts from an empty
-          board instead of showing the previous user's tasks while loading. */}
-      <TaskBoard key={session.accessToken} client={client} />
+      {/* Keyed by user: another user signing in starts from an empty board instead of showing
+          the previous user's tasks while loading; a renewed token keeps the board as it is. */}
+      <TaskBoard key={session.userId} client={client} />
     </>
   );
 }

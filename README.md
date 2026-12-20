@@ -22,6 +22,7 @@ A small, production-oriented task manager: list tasks and create new ones.
 - [Deployment](#deployment)
 - [Cost considerations](#cost-considerations)
 - [Assumptions and limitations](#assumptions-and-limitations)
+- [Known technical debt](#known-technical-debt)
 - [Scalability](#scalability)
 - [Observability](#observability)
 - [AI utilization](#ai-utilization)
@@ -117,13 +118,23 @@ infrastructure/terraform/  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, bu
 
 ### Frontend
 
-A static export with no Node server, so no SSR, route handlers or server actions. Sign-in uses the Cognito **managed login** pages with the OAuth 2.0 authorization code flow and **PKCE** (`src/lib/auth.ts`): "Sign in" / "Create account" (/ "Continue with Google") redirect to Cognito, which returns to `/auth/callback/`, where the code is exchanged for tokens (state checked against CSRF). The session (60-minute access + ID token, no refresh token) is kept in `localStorage`; on expiry or a 401 the user signs in again ("Your session has expired"), which is one click while the Cognito session cookie lives. "Sign out" also ends the Cognito session. Tabs stay in sync through `storage` events.
+A static export with no Node server, so no SSR, route handlers or server actions. Sign-in uses the Cognito **managed login** pages with the OAuth 2.0 authorization code flow and **PKCE** (`src/lib/auth.ts`): "Sign in" / "Create account" (/ "Continue with Google") redirect to Cognito, which returns to `/auth/callback/`, where the code is exchanged for tokens (state checked against CSRF).
+
+Tokens and refresh (`src/lib/auth.ts`, `src/hooks/use-auth.ts`):
+
+- The **access token** (60 minutes) lives only in memory. The ID token is read once for the user's id and email and then dropped.
+- The **refresh token** (30 days) is kept in `sessionStorage`: a reload of the tab restores the session without a redirect, a new tab or a closed browser needs a new sign-in (one click while the Cognito session cookie lives). Tabs are independent.
+- The session is renewed at the `/oauth2/token` endpoint a minute before the access token expires, and when the API answers 401: the request is retried once with the new token, and parallel requests share one renewal.
+- The app client **rotates refresh tokens**: every renewal returns a new refresh token and the old one stops working (10-second grace period for retries). A stolen refresh token stops working at the next legitimate renewal, and a reused one is refused.
+- "Sign out" revokes the refresh token at `/oauth2/revoke` (which also invalidates the access tokens issued from it) and ends the Cognito session.
+- See [Known technical debt](#known-technical-debt) for why tokens are still readable by scripts on the page.
 
 Safety details of the sign-in flow:
 
 - The callback checks the state before anything else. A redirect this tab did not start is rejected with a fixed message, so text from a crafted link (`error_description`) is never shown. Cognito errors map to fixed messages.
-- A late 401 for an old token (another tab already signed in again) does not remove the newer session.
-- The task board is keyed by the access token, so a different user signing in never sees the previous user's tasks while loading.
+- A refresh token Cognito no longer accepts (expired, revoked, reused) signs the user out with "Your session has expired". If Cognito cannot be reached, the refresh token is kept, so a reload can still restore the session.
+- A renewal that finishes after "Sign out" stores nothing.
+- The task board is keyed by the user id, so a renewal keeps it as it is, and a different user signing in never sees the previous user's tasks.
 - Token endpoint failures (network, non-OK, non-JSON) show a safe message, never a parser error.
 
 `AppShell` shows the health badge and either the sign-in panel or `AuthenticatedApp` (account bar and `TaskBoard`). `TaskBoard` uses `useTasks` (load, retry, prepend after create) and picks `LoadingPanel`, `ErrorPanel` (with retry), `EmptyState` or `TaskList`; `TaskList` only renders the items. `useHealth` polls `/health` every 30 s while the tab is visible. The layout is responsive down to 320 px.
@@ -242,18 +253,18 @@ make docker-stop
 
 All AWS resources are in `infrastructure/terraform` (region `eu-north-1`, the home Region of the AWS account; see [Assumptions](#assumptions-and-limitations)):
 
-| Resource                                         | Notes                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ECR repository                                   | Immutable tags, scan on push (basic), AES256, lifecycle: keep 3 images (current + rollback), expire untagged after 1 day. Repository policy lets only this function pull. `force_delete` so `terraform destroy` removes it with its images                                                                                                                                              |
-| Lambda function                                  | Image, **arm64**, 1024 MB, 10 s timeout. No reserved concurrency by default (new accounts have a quota of 10, see below); set `lambda_reserved_concurrency` after a quota increase. `image_uri` changes are ignored because CI owns deployments                                                                                                                                         |
-| Lambda Function URL                              | `NONE` auth (public browser API), CORS limited to `cors_allowed_origins`, GET/POST only. Both public invoke permissions are declared explicitly                                                                                                                                                                                                                                         |
-| CloudWatch log group                             | `/aws/lambda/<name>`, 7-day retention, created before the function so Lambda never creates an unmanaged, never-expiring group                                                                                                                                                                                                                                                           |
-| SSM parameter `/task-platform/prod/database-url` | MongoDB connection string as a **SecureString** (standard tier, AWS managed key `aws/ssm`: free). Terraform writes it through the write-only `value_wo` from an **ephemeral** variable, so it is in neither the plan file nor the state, and the function gets only the parameter name (`DATABASE_URL_PARAMETER`). To change it: `TF_VAR_database_url=…` and `database_url_version` + 1 |
-| Lambda execution role                            | May only write to its own log group and read the SSM database parameter                                                                                                                                                                                                                                                                                                                 |
-| GitHub OIDC provider + deploy role               | Trust is limited to one exact `sub`: `<prefix>:environment:production`, where the prefix is GitHub's immutable `repo:<owner>@<owner_id>/<repo>@<repo_id>` (variable `github_oidc_subject_prefix`; legacy `repo:<owner>/<name>` when unset). The role may only push to this repository and update this function                                                                          |
-| AWS Budget (optional)                            | Alerts at $1, $5, $10 actual and $5 forecasted, counted before credits (on the free plan net cost stays $0 until the credits run out), when `budget_alert_email` is set                                                                                                                                                                                                                 |
-| CloudWatch alarms (optional)                     | Email through SNS on more than `alarm_invocations_per_hour` (1000; real use is under 100 per hour) invocations in an hour (request flood) and on any function error (crash, timeout, out of memory). Same email; the subscription is confirmed once from the AWS message                                                                                                                |
-| S3 state bucket (`infrastructure/bootstrap`)     | Terraform state of both configs: versioned, SSE-S3, private, TLS only, S3-native locking, `prevent_destroy`. Created once, separately from the stack it serves                                                                                                                                                                                                                          |
+| Resource                                         | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ECR repository                                   | Immutable tags, scan on push (basic), AES256, lifecycle: keep 3 images (current + rollback), expire untagged after 1 day. Repository policy lets only this function pull. `force_delete` so `terraform destroy` removes it with its images                                                                                                                                                                                                                |
+| Lambda function                                  | Image, **arm64**, 1024 MB, 10 s timeout. No reserved concurrency by default (new accounts have a quota of 10, see below); set `lambda_reserved_concurrency` after a quota increase. `image_uri` changes are ignored because CI owns deployments                                                                                                                                                                                                           |
+| Lambda Function URL                              | `NONE` auth (public browser API), CORS limited to `cors_allowed_origins`, GET/POST only. Both public invoke permissions are declared explicitly                                                                                                                                                                                                                                                                                                           |
+| CloudWatch log group                             | `/aws/lambda/<name>`, 7-day retention, created before the function so Lambda never creates an unmanaged, never-expiring group                                                                                                                                                                                                                                                                                                                             |
+| SSM parameter `/task-platform/prod/database-url` | MongoDB connection string as a **SecureString** (standard tier, AWS managed key `aws/ssm`: free). Terraform writes it through the write-only `value_wo` from an **ephemeral** variable, so it is in neither the plan file nor the state, and the function gets only the parameter name (`DATABASE_URL_PARAMETER`). Every plan and apply needs `TF_VAR_database_url`; SSM is written only when `database_url_version` changes (+1 after a password change) |
+| Lambda execution role                            | May only write to its own log group and read the SSM database parameter                                                                                                                                                                                                                                                                                                                                                                                   |
+| GitHub OIDC provider + deploy role               | Trust is limited to one exact `sub`: `<prefix>:environment:production`, where the prefix is GitHub's immutable `repo:<owner>@<owner_id>/<repo>@<repo_id>` (variable `github_oidc_subject_prefix`; legacy `repo:<owner>/<name>` when unset). The role may only push to this repository and update this function                                                                                                                                            |
+| AWS Budget (optional)                            | Alerts at $1, $5, $10 actual and $5 forecasted, counted before credits (on the free plan net cost stays $0 until the credits run out), when `budget_alert_email` is set                                                                                                                                                                                                                                                                                   |
+| CloudWatch alarms (optional)                     | Email through SNS on more than `alarm_invocations_per_hour` (1000; real use is under 100 per hour) invocations in an hour (request flood) and on any function error (crash, timeout, out of memory). Same email; the subscription is confirmed once from the AWS message                                                                                                                                                                                  |
+| S3 state bucket (`infrastructure/bootstrap`)     | Terraform state of both configs: versioned, SSE-S3, private, TLS only, S3-native locking, `prevent_destroy`. Created once, separately from the stack it serves                                                                                                                                                                                                                                                                                            |
 
 **State** lives in S3, not on a laptop: bucket `task-platform-tfstate-<account id>`, key `task-platform/prod.tfstate`. The bucket comes from a separate small config, `infrastructure/bootstrap` (its own state is in the same bucket, key `bootstrap.tfstate`):
 
@@ -267,8 +278,8 @@ The state holds no database secret (see the SSM row above); access to the bucket
 
 ```bash
 cp infrastructure/terraform/terraform.tfvars.example infrastructure/terraform/terraform.tfvars   # edit values
-# Only when the SSM secret is created or changed (first deploy, password rotation), for plan AND apply,
-# together with a higher database_url_version in terraform.tfvars:
+# Needed for every plan AND apply (ephemeral: never stored in the plan or state). SSM is written
+# only when database_url_version in terraform.tfvars changes (e.g. after a password change):
 export TF_VAR_database_url='mongodb+srv://<user>:<password>@<cluster>/<db>?retryWrites=true&w=majority&serverSelectionTimeoutMS=5000'
 make aws-login            # AWS_PROFILE defaults to task-platform
 make terraform-init
@@ -431,13 +442,14 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 
 **Assumptions**
 
-- Region `eu-north-1`: the AWS account uses the new account experience, where a project is limited to its home Region (`eu-west-1` from the original brief returns AccessDenied; more Regions need "advanced features", which remove the spend limit). Single environment (`prod`), one operator running Terraform from a laptop with local state.
+- Region `eu-north-1`: the AWS account uses the new account experience, where a project is limited to its home Region (`eu-west-1` from the original brief returns AccessDenied; more Regions need "advanced features", which remove the spend limit). Single environment (`prod`), one operator running Terraform from a laptop; the state is in S3 with locking.
 - Low traffic. Anyone may sign up; there are no roles or admin users.
 - Atlas M0 is acceptable for availability and durability (no backups on M0).
 
 **Known limitations and unimplemented functionality**
 
-- Tasks are private to their owner; there is no sharing, update, pagination or search. No refresh tokens in the browser: sessions last 60 minutes, then the user signs in again (instant while the Cognito session cookie is valid).
+- Tasks are private to their owner; there is no sharing, update, pagination or search.
+- A session belongs to one tab (refresh token in `sessionStorage`): a new tab signs in again, which is one click while the Cognito session cookie is valid. Sessions end 30 days after sign-in at the latest.
 - Cognito's default email sender is limited to 50 emails a day (sign-up codes, password resets). More needs SES.
 - Google sign-in is optional: it needs a Google OAuth client (`google_client_id` / `TF_VAR_google_client_secret`, redirect URI = `terraform output google_redirect_uri`) and `NEXT_PUBLIC_COGNITO_GOOGLE_ENABLED=true`.
 - **No rate limiting.** Function URLs have no throttling or WAF; only the concurrency quota limits parallelism. Adding AWS WAF needs CloudFront or API Gateway in front (paid).
@@ -447,6 +459,11 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 - Cloudflare Pages preview deployments are not allowed by CORS (see Deployment).
 - The deploy job rebuilds the image instead of promoting the exact image built in the `docker` job. Builds are reproducible (pinned base image digests, frozen lockfile), but not byte-identical.
 
+**Future improvements**
+
+- Automated dependency updates. Not set up yet: for a project this size it is mostly noise. Renovate is the likely choice (grouping, schedules, automerge of patch updates after green checks, pnpm catalog support); Dependabot is built into GitHub and simpler, but less flexible. Until then, CI fails on high-severity advisories (`pnpm audit`).
+- HttpOnly-cookie sessions, see [Known technical debt](#known-technical-debt).
+
 **Version decisions**
 
 - **Prisma 6.19**, not 7.x: Prisma 7 needs a driver adapter and there is none for MongoDB. Verified locally: `generate` and `db push` work, every query fails.
@@ -454,6 +471,27 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 - **NestJS 12** is ESM-only, so the API is an ES module and Jest runs in ESM mode.
 
 ---
+
+## Known technical debt
+
+### Tokens are readable by JavaScript (temporary, until the project has its own domain)
+
+> **Temporary decision.** The current token storage was chosen knowingly as technical debt. It is to be replaced by HttpOnly cookies once the project has its own domain name.
+
+**What the problem is.** The browser keeps the refresh token in `sessionStorage` and the access token in memory. Any script that runs on the page can read both. That needs an XSS hole first: the CSP allows no inline or third-party scripts (hashes only) and React escapes output, so this is a second line of defence that is missing, not an open hole. The impact is limited too: a stolen refresh token works for one tab's session until the next renewal (rotation), sign-out revokes it, and it never outlives 30 days.
+
+**What the fix is.** Tokens in **HttpOnly, Secure, SameSite cookies**, which scripts cannot read. The browser then sends the cookie, and the server (not the page) talks to Cognito.
+
+**Why it is not done now.** Such cookies must be set by a server on the same site as the page:
+
+- The site is `task-platform.pages.dev` and the API is `*.lambda-url.eu-north-1.on.aws`. These are different sites (both are public suffixes), so a cookie set by the API is a third-party cookie, and Safari and Firefox block those by default.
+- Cloudflare Pages Functions (a backend-for-frontend on the same origin) would solve it today, but they add a second runtime with its own local tooling (Wrangler), secrets and tests. That is more complexity than this project should carry.
+
+**Plan once a domain exists** (for example `app.example.com` and `api.example.com`):
+
+1. Point the API at the domain (Lambda Function URL behind a custom domain, e.g. CloudFront on its free tier).
+2. Move the code exchange, renewal and sign-out into the API: `/auth/callback` sets an HttpOnly `SameSite=Lax` cookie with the refresh token for `api.example.com`, `/auth/refresh` returns a short-lived access token (or the API reads the session cookie directly).
+3. Make the Cognito app client confidential (a client secret in SSM, used only by the API), drop tokens from the web app, and add CSRF protection for cookie-authenticated requests.
 
 ## Scalability
 

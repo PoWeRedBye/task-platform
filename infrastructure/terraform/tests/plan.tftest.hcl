@@ -164,15 +164,6 @@ run "rejects_wildcard_cors_origin" {
   expect_failures = [var.cors_allowed_origins]
 }
 
-run "rejects_a_new_version_without_a_value" {
-  command = plan
-  variables {
-    database_url         = null
-    database_url_version = 2
-  }
-  expect_failures = [aws_ssm_parameter.database_url]
-}
-
 run "rejects_non_mongodb_url" {
   command = plan
   variables {

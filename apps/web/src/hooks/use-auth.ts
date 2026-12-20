@@ -1,9 +1,16 @@
 'use client';
 
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { Session, SignInMode } from '@/lib/auth';
-import { SESSION_KEY, clearSession, parseSession, signOut, startSignIn } from '@/lib/auth';
+import {
+  AuthError,
+  hasRefreshToken,
+  removeLegacySession,
+  renewSession,
+  signOut,
+  startSignIn,
+} from '@/lib/auth';
 import type { AuthConfig } from '@/lib/auth-config';
 
 type AuthStatus = 'loading' | 'signed-out' | 'signed-in';
@@ -15,48 +22,85 @@ interface UseAuthResult {
   notice: string | null;
   signIn: (mode: SignInMode) => void;
   signOut: () => void;
-  /** Drops the session the API rejected (if it is still the current one), without leaving the page. */
-  expire: (rejectedToken: string) => void;
+  /** The current access token; read at request time, so a renewed token is used right away. */
+  getAccessToken: () => string | null;
+  /**
+   * Called after the API rejected `rejectedToken`: renews the session once (concurrent callers
+   * share the renewal) and resolves to the new token, or to null when the user must sign in again.
+   */
+  renewAccessToken: (rejectedToken: string) => Promise<string | null>;
 }
 
 const SESSION_EXPIRED = 'Your session has expired. Please sign in again.';
 
-// The stored session is external state: subscribing (instead of copying it into React state in
-// an effect) keeps tabs in sync through `storage` events and renders "loading" during prerender.
-const listeners = new Set<() => void>();
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  window.addEventListener('storage', listener);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener('storage', listener);
-  };
-}
-
-function notifySessionChanged(): void {
-  for (const listener of listeners) listener();
-}
-
-function readStoredSession(): string | null {
-  return localStorage.getItem(SESSION_KEY);
+// sessionStorage has no change events within a tab; the snapshot is read on every render.
+function subscribeNever(): () => void {
+  return () => undefined;
 }
 
 /** Server snapshot: storage does not exist while the static page is prerendered. */
-function notInBrowser(): undefined {
-  return undefined;
+function notInBrowser(): null {
+  return null;
 }
+/** Renew this long before the access token expires, so requests never race the expiry. */
+const RENEW_BEFORE_EXPIRY_MS = 60_000;
 
 export function useAuth(config: AuthConfig): UseAuthResult {
+  const [session, setSession] = useState<Session | null>(null);
+  // True once the first restore attempt of this page has finished.
+  const [restored, setRestored] = useState(false);
+  const canRestore = useSyncExternalStore(subscribeNever, hasRefreshToken, notInBrowser);
   const [notice, setNotice] = useState<string | null>(null);
-  const raw = useSyncExternalStore<string | null | undefined>(
-    subscribe,
-    readStoredSession,
-    notInBrowser,
-  );
-  const session = raw ? parseSession(raw) : null;
-  let status: AuthStatus = session ? 'signed-in' : 'signed-out';
-  if (raw === undefined) status = 'loading';
+  // Request code reads the token through refs, outside React's render cycle.
+  const sessionRef = useRef<Session | null>(null);
+  const renewal = useRef<Promise<Session | null> | null>(null);
+  const signedOut = useRef(false);
+
+  const renew = useCallback((): Promise<Session | null> => {
+    renewal.current ??= renewSession(config)
+      .then(
+        (renewed) => {
+          // Called only with a refresh token in hand, so null means Cognito refused it.
+          if (!renewed) setNotice(SESSION_EXPIRED);
+          return renewed;
+        },
+        (cause: unknown) => {
+          // Cognito unreachable: the refresh token is kept, so a reload can still restore.
+          setNotice(cause instanceof AuthError ? cause.message : SESSION_EXPIRED);
+          return null;
+        },
+      )
+      .then((renewed) => {
+        // The user signed out while the renewal was in flight: keep them signed out.
+        if (signedOut.current) return null;
+        sessionRef.current = renewed;
+        setSession(renewed);
+        setRestored(true);
+        return renewed;
+      })
+      .finally(() => {
+        renewal.current = null;
+      });
+    return renewal.current;
+  }, [config]);
+
+  // Restore the session of this tab after a load or reload (also right after sign-in).
+  useEffect(() => {
+    removeLegacySession();
+    if (hasRefreshToken()) void renew();
+  }, [renew]);
+
+  // Renew shortly before the access token expires.
+  useEffect(() => {
+    if (!session) return undefined;
+    const timer = setTimeout(
+      () => void renew(),
+      Math.max(0, session.expiresAt - Date.now() - RENEW_BEFORE_EXPIRY_MS),
+    );
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [session, renew]);
 
   const signIn = useCallback(
     (mode: SignInMode) => {
@@ -69,29 +113,35 @@ export function useAuth(config: AuthConfig): UseAuthResult {
   );
 
   const handleSignOut = useCallback(() => {
+    signedOut.current = true;
+    sessionRef.current = null;
+    setSession(null);
     signOut(config);
-    notifySessionChanged();
   }, [config]);
 
-  const expire = useCallback((rejectedToken: string) => {
-    // A late 401 from an old token (e.g. another tab already signed in again) must not
-    // remove the newer session.
-    const current = readStoredSession();
-    if (current === null || parseSession(current)?.accessToken !== rejectedToken) return;
-    clearSession();
-    setNotice(SESSION_EXPIRED);
-    notifySessionChanged();
-  }, []);
+  const getAccessToken = useCallback(() => sessionRef.current?.accessToken ?? null, []);
 
-  // A session stored earlier that has expired since then: same message as a rejected one.
-  const expiredOnLoad = typeof raw === 'string' && session === null;
+  const renewAccessToken = useCallback(
+    async (rejectedToken: string) => {
+      const current = sessionRef.current;
+      // Already renewed by another request (or signed out): no second renewal.
+      if (current?.accessToken !== rejectedToken) return current?.accessToken ?? null;
+      return (await renew())?.accessToken ?? null;
+    },
+    [renew],
+  );
+
+  let status: AuthStatus = 'signed-out';
+  if (session) status = 'signed-in';
+  else if (canRestore === null || (canRestore && !restored)) status = 'loading';
 
   return {
     status,
     session,
-    notice: notice ?? (expiredOnLoad ? SESSION_EXPIRED : null),
+    notice,
     signIn,
     signOut: handleSignOut,
-    expire,
+    getAccessToken,
+    renewAccessToken,
   };
 }

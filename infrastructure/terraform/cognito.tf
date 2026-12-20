@@ -98,9 +98,20 @@ resource "aws_cognito_user_pool_client" "web" {
   # Browsers authenticate only through the managed login pages. ADMIN_USER_PASSWORD_AUTH is
   # callable only with IAM credentials (cognito-idp:AdminInitiateAuth), never from the
   # internet: it lets the operator get a token for end-to-end checks against the live API.
-  explicit_auth_flows           = ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_ADMIN_USER_PASSWORD_AUTH"]
+  # REFRESH_TOKEN_AUTH (InitiateAuth) is not allowed together with rotation; the browser refreshes
+  # through the /oauth2/token endpoint instead.
+  explicit_auth_flows           = ["ALLOW_ADMIN_USER_PASSWORD_AUTH"]
   prevent_user_existence_errors = "ENABLED"
-  enable_token_revocation       = true
+  # Lets sign-out revoke the refresh token (and the tokens issued from it) at /oauth2/revoke.
+  enable_token_revocation = true
+
+  # Every refresh returns a new refresh token and invalidates the old one (after a short grace
+  # period for retries), so a stolen refresh token stops working at the next legitimate refresh.
+  # The session still ends refresh_token_validity days after sign-in.
+  refresh_token_rotation {
+    feature                    = "ENABLED"
+    retry_grace_period_seconds = 10
+  }
 
   access_token_validity  = 60
   id_token_validity      = 60

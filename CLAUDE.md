@@ -20,7 +20,7 @@ apps/api        NestJS API. main.ts = local HTTP server, lambda.ts = Lambda hand
                 (app.module.ts), env-config.ts, src/common/{errors,filters,logging,middleware,pipes}, src/database (Prisma).
                 One folder per layer even for a single file; specs next to the file; tests in test/e2e and test/support.
 apps/web        Next.js static UI: components/ (one component per file), hooks/, lib/ (api-client.ts, auth.ts = Cognito PKCE
-                sign-in, auth-config.ts, browser.ts = the only code that navigates), test/support (shared test fixtures)
+                sign-in + refresh-token renewal, auth-config.ts, browser.ts = the only code that navigates), test/support (shared test fixtures)
 libs/api-types-generator  generated OpenAPI JSON + types (+ TASK_TITLE_MAX_LENGTH read from it). Never edit generated files.
 libs/tsconfig            tsconfig presets (base, backend, library, next); apps `extends` them
 libs/eslint-config       ESLint base/next-js + Prettier config (import sorting); each package has a thin eslint.config.js
@@ -88,7 +88,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - Never run `terraform apply`/`destroy`, `make terraform-apply`, `make deploy`, push images, push git, or create cloud resources without the user's explicit OK.
 - `terraform plan`, `validate`, `test`, Docker builds and local containers are fine.
-- Secrets: in AWS the connection string is the SSM SecureString `/task-platform/prod/database-url` (Terraform `value_wo` from the ephemeral `TF_VAR_database_url` + `database_url_version`; never in state, plan or Lambda env), read by `resolveDatabaseUrl()` at cold start; locally `DATABASE_URL` in `apps/api/.env` wins. Never commit `.env`, `*.tfvars`, `*.tfstate`. Terraform state is remote (S3, locked): there is no local state file; offline checks use `init -backend=false`. Never `terraform state rm/push` or `force-unlock` without the user's OK.
+- Secrets: in AWS the connection string is the SSM SecureString `/task-platform/prod/database-url` (Terraform `value_wo` from the ephemeral `TF_VAR_database_url`, required for every plan/apply; written only when `database_url_version` changes; never in state, plan or Lambda env), read by `resolveDatabaseUrl()` at cold start; locally `DATABASE_URL` in `apps/api/.env` wins. Never commit `.env`, `*.tfvars`, `*.tfstate`. Terraform state is remote (S3, locked): there is no local state file; offline checks use `init -backend=false`. Never `terraform state rm/push` or `force-unlock` without the user's OK.
 - Cost: no NAT Gateway, API Gateway, ALB, EC2/RDS, provisioned concurrency, KMS CMKs or paid monitoring. Explain cost before adding any AWS resource. Keep arm64, 7-day log retention, ECR lifecycle (3 images), region eu-north-1 (account home Region).
 - Terraform ignores `image_uri` drift on purpose (CI deploys images). Image tags are commit SHAs; ECR tags are immutable.
 - Lambda container images must be pushed with `--provenance=false --sbom=false`.

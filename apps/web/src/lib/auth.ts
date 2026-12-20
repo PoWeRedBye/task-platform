@@ -1,25 +1,29 @@
 /**
  * Sign-in with the Cognito managed login pages: OAuth 2.0 authorization code flow with PKCE
- * for a public client (a static site cannot keep a secret).
+ * for a public client (a static site cannot keep a secret), plus refresh-token renewal.
  *
  * 1. startSignIn: create a PKCE verifier + random state, keep them in sessionStorage, redirect
  *    to Cognito (sign-in page, sign-up page or straight to Google).
  * 2. Cognito redirects back to /auth/callback/?code&state; completeSignIn checks the state
- *    (CSRF), exchanges the code at /oauth2/token with the verifier and stores the session.
+ *    (CSRF), exchanges the code at /oauth2/token with the verifier and keeps the refresh token.
+ * 3. renewSession trades the refresh token for new tokens. The app client rotates refresh tokens:
+ *    each one works once, and the new one replaces it.
  *
- * The session (access + ID token, 60 min) lives in localStorage so it survives reloads and new
- * tabs. Refresh tokens are not stored: when the session expires the user goes through Cognito
- * again, which is instant while the Cognito session cookie is still valid. Anything that runs
- * script on this origin could read the tokens, so the site loads no third-party scripts.
+ * Where tokens live: access and ID tokens only in memory (useAuth), never in storage. The refresh
+ * token is in sessionStorage: it survives a reload of this tab, not the tab itself. Script running
+ * on this origin could still read it, which is why the CSP allows no inline or third-party
+ * scripts. Moving tokens into HttpOnly cookies needs a server on the site's own domain (see the
+ * README, "Known technical debt").
  */
 import type { AuthConfig } from '@/lib/auth-config';
 import { navigateTo } from '@/lib/browser';
 
 export interface Session {
   accessToken: string;
-  idToken: string;
   /** Epoch milliseconds after which the access token is no longer accepted. */
   expiresAt: number;
+  /** Cognito `sub` of the signed-in user. */
+  userId: string;
   email: string | null;
 }
 
@@ -33,14 +37,15 @@ export class AuthError extends Error {
   }
 }
 
-export const SESSION_KEY = 'task-platform.session';
 const PENDING_KEY = 'task-platform.pending-sign-in';
-/** Treat tokens as expired slightly early so a request never races the expiry. */
-const EXPIRY_SKEW_MS = 30_000;
+const REFRESH_TOKEN_KEY = 'task-platform.refresh-token';
+/** Sessions stored by earlier versions of the app, with tokens in localStorage. */
+const LEGACY_SESSION_KEY = 'task-platform.session';
 const SCOPES = 'openid email profile';
 
 const INVALID_LINK = 'This sign-in link is invalid or has expired. Please sign in again.';
 const SIGN_IN_FAILED = 'Sign-in failed. Please try again.';
+const UNREACHABLE = 'Cannot reach the sign-in service. Check your connection.';
 
 interface PendingSignIn {
   state: string;
@@ -50,7 +55,14 @@ interface PendingSignIn {
 interface TokenResponse {
   access_token?: unknown;
   id_token?: unknown;
+  refresh_token?: unknown;
   expires_in?: unknown;
+  error?: unknown;
+}
+
+interface Tokens {
+  session: Session;
+  refreshToken: string | null;
 }
 
 /** Saves a PKCE verifier and state for this tab and opens the Cognito page for `mode`. */
@@ -77,9 +89,9 @@ export async function startSignIn(config: AuthConfig, mode: SignInMode): Promise
 
 /**
  * Handles the redirect back from Cognito (the current URL): validates the state, exchanges the
- * code and stores the session. Rejects only with AuthError.
+ * code and keeps the refresh token for this tab. Rejects only with AuthError.
  */
-export async function completeSignIn(config: AuthConfig): Promise<Session> {
+export async function completeSignIn(config: AuthConfig): Promise<void> {
   const search = new URLSearchParams(window.location.search);
   const pending = parsePending(sessionStorage.getItem(PENDING_KEY));
   sessionStorage.removeItem(PENDING_KEY);
@@ -95,20 +107,66 @@ export async function completeSignIn(config: AuthConfig): Promise<Session> {
   const code = search.get('code');
   if (!code) throw new AuthError(INVALID_LINK);
 
-  const tokens = await exchangeCode(config, code, pending.verifier);
-  const session: Session = {
-    accessToken: tokens.accessToken,
-    idToken: tokens.idToken,
-    expiresAt: Date.now() + tokens.expiresIn * 1000,
-    email: emailFromIdToken(tokens.idToken),
-  };
-  localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-  return session;
+  const tokens = await requestTokens(config, {
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: callbackUrl(),
+    code_verifier: pending.verifier,
+  });
+  if (!tokens?.refreshToken) throw new AuthError(SIGN_IN_FAILED);
+  sessionStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken);
 }
 
-/** Ends the local session and the Cognito one (otherwise "Sign in" would log straight back in). */
+/** Whether this tab holds a refresh token, i.e. a session that can be restored. */
+export function hasRefreshToken(): boolean {
+  return sessionStorage.getItem(REFRESH_TOKEN_KEY) !== null;
+}
+
+/**
+ * Trades the stored refresh token for a new session and stores the rotated refresh token.
+ * Resolves to null when there is no refresh token or Cognito no longer accepts it (expired,
+ * revoked or already used); the token is then removed. Rejects with AuthError when Cognito
+ * cannot be reached, keeping the token so a later attempt can succeed.
+ */
+export async function renewSession(config: AuthConfig): Promise<Session | null> {
+  const refreshToken = sessionStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!refreshToken) return null;
+  const tokens = await requestTokens(config, {
+    grant_type: 'refresh_token',
+    refresh_token: refreshToken,
+  });
+  // Signed out meanwhile (the token is gone): do not store a session again.
+  if (sessionStorage.getItem(REFRESH_TOKEN_KEY) !== refreshToken) return null;
+  if (!tokens) {
+    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+    return null;
+  }
+  // With rotation Cognito returns a new refresh token; without it the old one stays valid.
+  sessionStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken ?? refreshToken);
+  return tokens.session;
+}
+
+/** Removes tokens that earlier versions of the app kept in localStorage. */
+export function removeLegacySession(): void {
+  localStorage.removeItem(LEGACY_SESSION_KEY);
+}
+
+/**
+ * Revokes the refresh token (and every token issued from it), forgets it, and ends the Cognito
+ * session too (otherwise "Sign in" would log straight back in).
+ */
 export function signOut(config: AuthConfig): void {
-  clearSession();
+  const refreshToken = sessionStorage.getItem(REFRESH_TOKEN_KEY);
+  sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+  if (refreshToken) {
+    // keepalive: the request completes even though the page navigates away right after.
+    fetch(`${config.domain}/oauth2/revoke`, {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refreshToken, client_id: config.clientId }).toString(),
+    }).catch(() => undefined);
+  }
   const params = new URLSearchParams({
     client_id: config.clientId,
     logout_uri: `${window.location.origin}/`,
@@ -116,72 +174,46 @@ export function signOut(config: AuthConfig): void {
   navigateTo(`${config.domain}/logout?${params.toString()}`);
 }
 
-/** The stored session, or null when it is missing, malformed or (about to be) expired. */
-export function parseSession(raw: string): Session | null {
-  try {
-    const session = JSON.parse(raw) as Partial<Session>;
-    if (
-      typeof session.accessToken === 'string' &&
-      typeof session.idToken === 'string' &&
-      typeof session.expiresAt === 'number' &&
-      session.expiresAt - EXPIRY_SKEW_MS > Date.now()
-    ) {
-      return {
-        accessToken: session.accessToken,
-        idToken: session.idToken,
-        expiresAt: session.expiresAt,
-        email: typeof session.email === 'string' ? session.email : null,
-      };
-    }
-  } catch {
-    // fall through: corrupted entry
-  }
-  return null;
-}
-
-export function clearSession(): void {
-  localStorage.removeItem(SESSION_KEY);
-}
-
-async function exchangeCode(
+/**
+ * POSTs to the token endpoint. Resolves to null when Cognito rejects the grant (`invalid_grant`:
+ * a used, expired or revoked code or refresh token); rejects with AuthError on anything else.
+ */
+async function requestTokens(
   config: AuthConfig,
-  code: string,
-  verifier: string,
-): Promise<{ accessToken: string; idToken: string; expiresIn: number }> {
-  let tokens: TokenResponse;
+  grant: Record<string, string>,
+): Promise<Tokens | null> {
+  let response: Response;
+  let body: TokenResponse;
   try {
-    const response = await fetch(`${config.domain}/oauth2/token`, {
+    response = await fetch(`${config.domain}/oauth2/token`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'authorization_code',
-        client_id: config.clientId,
-        code,
-        redirect_uri: callbackUrl(),
-        code_verifier: verifier,
-      }).toString(),
+      body: new URLSearchParams({ ...grant, client_id: config.clientId }).toString(),
     });
-    if (!response.ok) throw new AuthError(SIGN_IN_FAILED);
-    tokens = (await response.json()) as TokenResponse;
+    body = (await response.json()) as TokenResponse;
   } catch (cause) {
-    if (cause instanceof AuthError) throw cause;
     // A network failure rejects fetch with TypeError; a non-JSON body rejects json() with
     // SyntaxError. Neither message is meant for users.
-    throw new AuthError(
-      cause instanceof SyntaxError
-        ? SIGN_IN_FAILED
-        : 'Cannot reach the sign-in service. Check your connection.',
-    );
+    throw new AuthError(cause instanceof SyntaxError ? SIGN_IN_FAILED : UNREACHABLE);
   }
-  const { access_token: accessToken, id_token: idToken, expires_in: expiresIn } = tokens;
-  if (
-    typeof accessToken !== 'string' ||
-    typeof idToken !== 'string' ||
-    typeof expiresIn !== 'number'
-  ) {
+  if (!response.ok) {
+    if (body.error === 'invalid_grant') return null;
     throw new AuthError(SIGN_IN_FAILED);
   }
-  return { accessToken, idToken, expiresIn };
+  const { access_token: accessToken, id_token: idToken, expires_in: expiresIn } = body;
+  const claims = typeof idToken === 'string' ? readClaims(idToken) : null;
+  if (typeof accessToken !== 'string' || typeof expiresIn !== 'number' || !claims) {
+    throw new AuthError(SIGN_IN_FAILED);
+  }
+  return {
+    session: {
+      accessToken,
+      expiresAt: Date.now() + expiresIn * 1000,
+      userId: claims.sub,
+      email: claims.email,
+    },
+    refreshToken: typeof body.refresh_token === 'string' ? body.refresh_token : null,
+  };
 }
 
 /**
@@ -224,17 +256,18 @@ function parsePending(raw: string | null): PendingSignIn | null {
 }
 
 /**
- * Display-only: reads the email claim without verifying the signature. The API never trusts
+ * Display and keying only: reads claims without verifying the signature. The API never trusts
  * this; it verifies the access token itself.
  */
-function emailFromIdToken(idToken: string): string | null {
+function readClaims(idToken: string): { sub: string; email: string | null } | null {
   const payload = idToken.split('.')[1];
   if (!payload) return null;
   try {
     const binary = atob(payload.replaceAll('-', '+').replaceAll('_', '/'));
     const json = new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
-    const claims = JSON.parse(json) as { email?: unknown };
-    return typeof claims.email === 'string' ? claims.email : null;
+    const claims = JSON.parse(json) as { sub?: unknown; email?: unknown };
+    if (typeof claims.sub !== 'string') return null;
+    return { sub: claims.sub, email: typeof claims.email === 'string' ? claims.email : null };
   } catch {
     return null;
   }

@@ -33,17 +33,16 @@ variable "image_tag" {
 
 variable "database_url" {
   description = <<-EOT
-    MongoDB Atlas connection string, written to the SSM SecureString parameter. Ephemeral and
-    write-only: it is stored in neither the plan nor the state. Needed only when the parameter is
-    created or replaced: then pass it via TF_VAR_database_url to plan AND apply, together with a
-    higher database_url_version. Never commit it.
+    MongoDB Atlas connection string for the SSM SecureString parameter. Pass it via
+    TF_VAR_database_url to every plan and apply (the provider requires the write-only value in
+    each run). Ephemeral and write-only: it is stored in neither the plan nor the state, and SSM
+    is only written when database_url_version changes. Never commit it.
   EOT
   type        = string
-  default     = null
   ephemeral   = true
 
   validation {
-    condition     = var.database_url == null || can(regex("^mongodb(\\+srv)?://", var.database_url))
+    condition     = can(regex("^mongodb(\\+srv)?://", var.database_url))
     error_message = "database_url must be a mongodb:// or mongodb+srv:// connection string."
   }
 }

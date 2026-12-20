@@ -4,16 +4,15 @@ import { renderToString } from 'react-dom/server';
 
 import type { ApiClient } from '@/lib/api-client';
 import { createApiClient } from '@/lib/api-client';
-import { SESSION_KEY } from '@/lib/auth';
 import { navigateTo } from '@/lib/browser';
 
 import {
-  changeSessionInAnotherTab,
+  REFRESH_TOKEN_KEY,
   fakeApiClient,
-  makeSession,
+  jsonReply,
   makeTask,
-  storeSession,
   testAuthConfig,
+  tokenReply,
 } from '@test/support/fixtures';
 
 import { AuthenticatedApp } from './authenticated-app';
@@ -26,6 +25,7 @@ jest.mock('@/lib/api-client', () => ({
 
 const createApiClientMock = jest.mocked(createApiClient);
 const navigateMock = jest.mocked(navigateTo);
+const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
 
 /** The auth options the app passed when it created its current client. */
 function currentAuth(): NonNullable<Parameters<typeof createApiClient>[0]> {
@@ -34,18 +34,29 @@ function currentAuth(): NonNullable<Parameters<typeof createApiClient>[0]> {
   return auth;
 }
 
+/** Renders with a refresh token in this tab that Cognito trades for `accessToken`. */
+async function renderSignedIn(accessToken = 'token-ann'): Promise<void> {
+  sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+  fetchMock.mockResolvedValueOnce(tokenReply(accessToken, 'refresh-2'));
+  render(<AuthenticatedApp config={testAuthConfig} />);
+  await screen.findByText('Mine');
+}
+
 let client: jest.Mocked<ApiClient>;
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   navigateMock.mockReset();
+  fetchMock.mockReset();
+  globalThis.fetch = fetchMock;
   client = fakeApiClient({ listTasks: jest.fn().mockResolvedValue([makeTask('1', 'Mine')]) });
   createApiClientMock.mockReset().mockReturnValue(client);
 });
 
 describe('AuthenticatedApp', () => {
-  it('renders nothing while prerendering (no storage on the server)', () => {
-    expect(renderToString(<AuthenticatedApp config={testAuthConfig} />)).toBe('');
+  it('shows a loading panel while prerendering (no storage on the server)', () => {
+    expect(renderToString(<AuthenticatedApp config={testAuthConfig} />)).toContain('Loading…');
   });
 
   it('shows the welcome panel when signed out', async () => {
@@ -59,58 +70,52 @@ describe('AuthenticatedApp', () => {
     expect(new URL(navigateMock.mock.calls[0]?.[0] ?? '').pathname).toBe('/signup');
   });
 
-  it('shows the account and the tasks of the signed-in user, sent with their token', async () => {
-    storeSession(makeSession({ accessToken: 'token-ann', email: 'ann@example.com' }));
+  it('shows a loading panel while the session is restored', () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockReturnValue(new Promise<never>(() => undefined));
+
     render(<AuthenticatedApp config={testAuthConfig} />);
 
+    expect(screen.getByRole('status')).toHaveTextContent('Loading…');
+  });
+
+  it('shows the account and the tasks of the signed-in user, sent with their token', async () => {
+    await renderSignedIn('token-ann');
+
     expect(screen.getByLabelText('Account')).toHaveTextContent('ann@example.com');
-    expect(await screen.findByText('Mine')).toBeInTheDocument();
     expect(currentAuth().getAccessToken()).toBe('token-ann');
   });
 
+  it('keeps the board after a token renewal and uses the new token', async () => {
+    await renderSignedIn('token-ann');
+    fetchMock.mockResolvedValueOnce(tokenReply('token-ann-2', 'refresh-3'));
+
+    await act(() => currentAuth().renewAccessToken('token-ann'));
+
+    expect(currentAuth().getAccessToken()).toBe('token-ann-2');
+    expect(screen.getByText('Mine')).toBeInTheDocument();
+    expect(client.listTasks).toHaveBeenCalledTimes(1);
+  });
+
   it('signs out', async () => {
-    storeSession(makeSession());
-    render(<AuthenticatedApp config={testAuthConfig} />);
+    await renderSignedIn();
+    fetchMock.mockResolvedValue(jsonReply(true, {}));
 
     await userEvent.click(screen.getByRole('button', { name: 'Sign out' }));
 
     expect(screen.getByRole('heading', { name: 'Your personal task list' })).toBeInTheDocument();
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBeNull();
     expect(new URL(navigateMock.mock.calls[0]?.[0] ?? '').pathname).toBe('/logout');
   });
 
-  it('returns to the welcome panel with a notice when the API rejects the token', async () => {
-    storeSession(makeSession({ accessToken: 'token-ann' }));
-    render(<AuthenticatedApp config={testAuthConfig} />);
-    await screen.findByText('Mine');
+  it('returns to the welcome panel with a notice when the session cannot be renewed', async () => {
+    await renderSignedIn('token-ann');
+    fetchMock.mockResolvedValueOnce(jsonReply(false, { error: 'invalid_grant' }));
 
-    act(() => {
-      currentAuth().onUnauthorized('token-ann');
-    });
+    await act(() => currentAuth().renewAccessToken('token-ann'));
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'Your session has expired. Please sign in again.',
     );
-  });
-
-  it("does not show the previous user's tasks after another user signs in", async () => {
-    storeSession(makeSession({ accessToken: 'token-ann', email: 'ann@example.com' }));
-    render(<AuthenticatedApp config={testAuthConfig} />);
-    await screen.findByText('Mine');
-
-    const bobClient = fakeApiClient({
-      listTasks: jest.fn(() => new Promise<never>(() => undefined)),
-    });
-    createApiClientMock.mockReturnValue(bobClient);
-    act(() => {
-      changeSessionInAnotherTab(
-        makeSession({ accessToken: 'token-bob', email: 'bob@example.com' }),
-      );
-    });
-
-    expect(screen.getByLabelText('Account')).toHaveTextContent('bob@example.com');
-    expect(screen.queryByText('Mine')).not.toBeInTheDocument();
-    expect(screen.getByText('Loading tasks…')).toBeInTheDocument();
-    expect(currentAuth().getAccessToken()).toBe('token-bob');
   });
 });
