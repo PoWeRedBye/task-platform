@@ -1,5 +1,7 @@
 # Task Platform
 
+[![CI](https://github.com/PoWeRedBye/task-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/PoWeRedBye/task-platform/actions/workflows/ci.yml)
+
 A small, production-oriented task manager: list tasks and create new ones.
 
 - **API:** NestJS 12 on AWS Lambda (container image, Lambda Function URL), MongoDB Atlas M0 through Prisma.
