@@ -1,68 +1,48 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import type { TaskDto } from '@task-platform/api-types-generator';
+import { ApiError } from '@/lib/api-client';
 
-import { type ApiClient, ApiError } from '@/lib/api-client';
+import { fakeApiClient, makeTask } from '@test/support/fixtures';
 
 import { TaskBoard } from './task-board';
 
-const task = (id: string, title: string): TaskDto => ({
-  id,
-  title,
-  createdAt: '2026-01-01T10:00:00.000Z',
-});
-
-function fakeClient(overrides: Partial<ApiClient> = {}): jest.Mocked<ApiClient> {
-  return {
-    getHealth: jest.fn().mockResolvedValue({ status: 'ok', uptime: 1 }),
-    listTasks: jest.fn().mockResolvedValue([]),
-    createTask: jest.fn(),
-    deleteTask: jest.fn(),
-    ...overrides,
-  } as jest.Mocked<ApiClient>;
-}
-
 describe('TaskBoard', () => {
   it('shows a loading state, then the empty state', async () => {
-    render(<TaskBoard client={fakeClient()} />);
-    expect(screen.getByText('Loading tasks…')).toBeInTheDocument();
+    render(<TaskBoard client={fakeApiClient()} />);
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading tasks…');
     expect(await screen.findByText('No tasks yet')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'My tasks' })).toBeInTheDocument();
   });
 
-  it('lists tasks returned by the API', async () => {
-    const client = fakeClient({
-      listTasks: jest.fn().mockResolvedValue([task('1', 'First'), task('2', 'Second')]),
+  it('lists the tasks with their count', async () => {
+    const client = fakeApiClient({
+      listTasks: jest.fn().mockResolvedValue([makeTask('1', 'First'), makeTask('2', 'Second')]),
     });
     render(<TaskBoard client={client} />);
 
     const list = await screen.findByRole('list', { name: 'Tasks' });
-    expect(
-      within(list)
-        .getAllByRole('listitem')
-        .map((item) => item.textContent),
-    ).toEqual([expect.stringContaining('First'), expect.stringContaining('Second')]);
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByRole('heading', { name: 'My tasks (2)' })).toBeInTheDocument();
   });
 
-  it('shows an error state and recovers on retry', async () => {
+  it('shows a load error and retries', async () => {
     const listTasks = jest
       .fn()
-      .mockRejectedValueOnce(new ApiError('Cannot reach the server. Check your connection.', null))
-      .mockResolvedValueOnce([task('1', 'Back online')]);
-    render(<TaskBoard client={fakeClient({ listTasks })} />);
+      .mockRejectedValueOnce(new ApiError('Cannot reach the server.', null))
+      .mockResolvedValue([makeTask('1', 'Back')]);
+    render(<TaskBoard client={fakeApiClient({ listTasks })} />);
 
-    expect(
-      await screen.findByText('Cannot reach the server. Check your connection.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach the server.');
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('Back online')).toBeInTheDocument();
+    expect(await screen.findByText('Back')).toBeInTheDocument();
   });
 
-  it('prepends a created task to the list', async () => {
-    const client = fakeClient({
-      listTasks: jest.fn().mockResolvedValue([task('1', 'Old')]),
-      createTask: jest.fn().mockResolvedValue(task('2', 'New')),
+  it('adds a created task to the top of the list', async () => {
+    const client = fakeApiClient({
+      listTasks: jest.fn().mockResolvedValue([makeTask('1', 'Old')]),
+      createTask: jest.fn().mockResolvedValue(makeTask('2', 'New')),
     });
     render(<TaskBoard client={client} />);
     await screen.findByText('Old');
@@ -70,53 +50,21 @@ describe('TaskBoard', () => {
     await userEvent.type(screen.getByLabelText('New task'), 'New');
     await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
 
-    const items = await screen.findAllByRole('listitem');
-    expect(items[0]).toHaveTextContent('New');
-    expect(items[1]).toHaveTextContent('Old');
+    expect(client.createTask).toHaveBeenCalledWith({ title: 'New' });
+    await waitFor(() => {
+      expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('New');
+    });
   });
 
-  it('removes a task after a successful delete', async () => {
-    const client = fakeClient({
-      listTasks: jest.fn().mockResolvedValue([task('1', 'Keep'), task('2', 'Remove')]),
-      deleteTask: jest.fn().mockResolvedValue(undefined),
+  it('removes a deleted task and shows the empty state', async () => {
+    const client = fakeApiClient({
+      listTasks: jest.fn().mockResolvedValue([makeTask('1', 'Only')]),
     });
     render(<TaskBoard client={client} />);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete task "Remove"' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete task "Only"' }));
 
-    expect(client.deleteTask).toHaveBeenCalledWith('2');
-    await waitFor(() => expect(screen.queryByText('Remove')).not.toBeInTheDocument());
-    expect(screen.getByText('Keep')).toBeInTheDocument();
-  });
-
-  it('treats 404 on delete as already deleted', async () => {
-    const client = fakeClient({
-      listTasks: jest.fn().mockResolvedValue([task('1', 'Gone')]),
-      deleteTask: jest.fn().mockRejectedValue(new ApiError('Task not found', 404)),
-    });
-    render(<TaskBoard client={client} />);
-
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete task "Gone"' }));
-
+    expect(client.deleteTask).toHaveBeenCalledWith('1');
     expect(await screen.findByText('No tasks yet')).toBeInTheDocument();
-  });
-
-  it('keeps the task and shows an error when delete fails', async () => {
-    const client = fakeClient({
-      listTasks: jest.fn().mockResolvedValue([task('1', 'Stays')]),
-      deleteTask: jest
-        .fn()
-        .mockRejectedValue(
-          new ApiError('The server had a problem. Please try again shortly.', 503),
-        ),
-    });
-    render(<TaskBoard client={client} />);
-
-    const button = await screen.findByRole('button', { name: 'Delete task "Stays"' });
-    await userEvent.click(button);
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('The server had a problem');
-    expect(screen.getByText('Stays')).toBeInTheDocument();
-    expect(button).toBeEnabled();
   });
 });

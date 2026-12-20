@@ -17,14 +17,15 @@ pool=$(jq -r .pool <<<"$config")
 client=$(jq -r .client <<<"$config")
 api_url=$(aws lambda get-function-url-config --function-name "$function_name" --query FunctionUrl --output text)
 
-# Credentials go through a private temp file, not the command line (no password in `ps`).
+# Credentials go through the environment and a private temp file, never a command line, so the
+# password does not appear in `ps` (jq reads it with env.P).
 sign_in() {
   local request token
   request=$(mktemp)
   chmod 600 "$request"
-  jq -n --arg pool "$pool" --arg client "$client" --arg u "$1" --arg p "$2" \
+  P="$2" jq -n --arg pool "$pool" --arg client "$client" --arg u "$1" \
     '{UserPoolId: $pool, ClientId: $client, AuthFlow: "ADMIN_USER_PASSWORD_AUTH",
-      AuthParameters: {USERNAME: $u, PASSWORD: $p}}' >"$request"
+      AuthParameters: {USERNAME: $u, PASSWORD: env.P}}' >"$request"
   token=$(aws cognito-idp admin-initiate-auth --cli-input-json "file://$request" \
     --query AuthenticationResult.AccessToken --output text) || { rm -f "$request"; return 1; }
   rm -f "$request"

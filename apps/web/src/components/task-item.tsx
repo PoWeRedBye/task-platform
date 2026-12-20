@@ -16,10 +16,11 @@ interface TaskItemProps {
   onDelete: (id: string) => Promise<void>;
 }
 
-export function TaskItem({ task, onDelete }: TaskItemProps) {
+export function TaskItem({ task, onDelete }: Readonly<TaskItemProps>) {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Async handler: it catches its own errors, so the returned promise never rejects.
   async function handleDelete() {
     setDeleting(true);
     setError(null);
@@ -50,7 +51,7 @@ export function TaskItem({ task, onDelete }: TaskItemProps) {
         type="button"
         disabled={deleting}
         aria-label={`Delete task "${task.title}"`}
-        onClick={() => void handleDelete()}
+        onClick={handleDelete}
       >
         {deleting ? 'Deleting…' : 'Delete'}
       </button>

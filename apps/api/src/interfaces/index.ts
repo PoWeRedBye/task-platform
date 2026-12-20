@@ -1,2 +1,2 @@
-export * from './authenticated-user.interface.js';
-export * from './task.interface.js';
+export type * from './authenticated-user.interface.js';
+export type * from './task.interface.js';

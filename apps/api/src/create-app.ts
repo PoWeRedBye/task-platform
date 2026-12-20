@@ -3,16 +3,16 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module.js';
-import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
-import { JsonLogger } from './common/logging/json-logger.js';
-import { requestContextMiddleware } from './common/middleware/request-context.middleware.js';
-import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware.js';
-import { AppValidationPipe } from './common/pipes/validation.pipe.js';
-import { type AppConfig, loadConfig } from './env-config.js';
+import { AllExceptionsFilter } from './common/filters/index.js';
+import { JsonLogger } from './common/logging/index.js';
+import { RequestLoggingMiddleware, requestContextMiddleware } from './common/middleware/index.js';
+import { AppValidationPipe } from './common/pipes/index.js';
+import type { AppConfig } from './env-config.js';
+import { loadConfig } from './env-config.js';
 
-export const REQUEST_BODY_LIMIT = '10kb';
+const REQUEST_BODY_LIMIT = '10kb';
 
-export interface CreatedApp {
+interface CreatedApp {
   app: NestExpressApplication;
   config: AppConfig;
   logger: JsonLogger;

@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
-import { DocumentBuilder, type OpenAPIObject, SwaggerModule } from '@nestjs/swagger';
+import type { OpenAPIObject } from '@nestjs/swagger';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 
 /** OpenAPI document of the API. Source of the generated client types in libs/api-types-generator. */
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {

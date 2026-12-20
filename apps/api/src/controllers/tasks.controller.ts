@@ -23,7 +23,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 
-import { CurrentUser } from '../common/decorators/current-user.decorator.js';
+import { CurrentUser } from '../common/decorators/index.js';
 import { CreateTaskRequestDto, TaskIdRequestDto } from '../dto/request/index.js';
 import { ApiErrorResponseDto, TaskResponseDto } from '../dto/response/index.js';
 import type { AuthenticatedUser } from '../interfaces/index.js';

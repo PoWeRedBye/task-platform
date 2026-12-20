@@ -3,13 +3,15 @@
   "compilerOptions": {
     "types": ["node", "jest", "@testing-library/jest-dom"],
     "plugins": [{ "name": "next" }],
-    "paths": { "@/*": ["./src/*"] }
+    "paths": { "@/*": ["./src/*"], "@test/*": ["./test/*"] }
   },
   "include": [
     "next-env.d.ts",
     "src",
     "next.config.ts",
+    "jest.env.ts",
     "jest.setup.ts",
+    "test",
     ".next/types/**/*.ts",
     ".next/dev/types/**/*.ts"
   ],

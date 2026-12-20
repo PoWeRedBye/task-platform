@@ -2,12 +2,13 @@ import { jest } from '@jest/globals';
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
-import type { AccessTokenVerifier } from '../../services/access-token-verifier.js';
-import { type RequestContext, runWithRequestContext } from '../context/request-context.js';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
-import { IdentityProviderUnavailableError } from '../errors/identity-provider-unavailable.error.js';
-import { InvalidAccessTokenError } from '../errors/invalid-access-token.error.js';
-import { AuthGuard, type AuthenticatedRequest } from './auth.guard.js';
+import type { AccessTokenVerifier } from '../../services/index.js';
+import type { RequestContext } from '../context/index.js';
+import { runWithRequestContext } from '../context/index.js';
+import { IS_PUBLIC_KEY } from '../decorators/index.js';
+import { IdentityProviderUnavailableError, InvalidAccessTokenError } from '../errors/index.js';
+import type { AuthenticatedRequest } from './auth.guard.js';
+import { AuthGuard } from './auth.guard.js';
 
 function setup(options: { isPublic?: boolean; authorization?: string } = {}) {
   const reflector = new Reflector();

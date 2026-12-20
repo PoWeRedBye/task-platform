@@ -2,14 +2,14 @@ import { jest } from '@jest/globals';
 
 import { captureLogs } from '../../test/support/fakes.js';
 import { TEST_ENV } from '../../test/support/test-env.js';
-import { JsonLogger } from '../common/logging/json-logger.js';
+import { JsonLogger } from '../common/logging/index.js';
 import { loadConfig } from '../env-config.js';
 import { PrismaService } from './prisma.service.js';
 
 describe('PrismaService', () => {
   it('does not connect eagerly and disconnects on module destroy', async () => {
     const config = loadConfig(TEST_ENV);
-    const service = new PrismaService(config, new JsonLogger('error', captureLogs().write));
+    const service = new PrismaService(config, new JsonLogger('error'));
     const disconnect = jest.spyOn(service, '$disconnect').mockResolvedValue(undefined);
 
     await service.onModuleDestroy();
@@ -25,7 +25,7 @@ describe('PrismaService', () => {
     const on = jest.spyOn(PrismaService.prototype, '$on');
     try {
       const logs = captureLogs();
-      new PrismaService(config, new JsonLogger('debug', logs.write));
+      new PrismaService(config, new JsonLogger('debug'));
       expect(on).toHaveBeenCalledWith('query', expect.any(Function));
       const listener = on.mock.calls[0]?.[1] as (event: {
         duration: number;

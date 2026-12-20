@@ -11,7 +11,6 @@ const integer = (min: number, max: number) =>
   z.pipe(z.coerce.number(), z.int().check(z.minimum(min), z.maximum(max)));
 
 const envSchema = z.object({
-  NODE_ENV: z._default(z.enum(['development', 'test', 'production']), 'development'),
   PORT: z._default(integer(1, 65535), 3000),
   DATABASE_URL: z.string({ error: 'DATABASE_URL is required' }).check(
     z.regex(/^mongodb(\+srv)?:\/\//, {
@@ -50,7 +49,7 @@ export type LogLevel = AppConfig['LOG_LEVEL'];
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
 
-export class InvalidConfigError extends Error {
+class InvalidConfigError extends Error {
   constructor(issues: string[]) {
     super(`Invalid configuration: ${issues.join('; ')}`);
     this.name = 'InvalidConfigError';

@@ -1,4 +1,4 @@
-import { InvalidConfigError, loadConfig } from './env-config.js';
+import { loadConfig } from './env-config.js';
 
 const validEnv = {
   DATABASE_URL: 'mongodb+srv://user:secret@cluster.example.net/db',
@@ -9,7 +9,6 @@ const validEnv = {
 describe('loadConfig', () => {
   it('applies defaults for optional variables', () => {
     expect(loadConfig(validEnv)).toEqual({
-      NODE_ENV: 'development',
       PORT: 3000,
       DATABASE_URL: validEnv.DATABASE_URL,
       COGNITO_USER_POOL_ID: validEnv.COGNITO_USER_POOL_ID,
@@ -24,7 +23,6 @@ describe('loadConfig', () => {
   it('parses explicit values', () => {
     const config = loadConfig({
       ...validEnv,
-      NODE_ENV: 'production',
       PORT: '8080',
       CORS_ORIGINS: ' https://a.example , https://b.example ,',
       LOG_LEVEL: 'warn',
@@ -32,7 +30,6 @@ describe('loadConfig', () => {
       PRISMA_LOG_QUERIES: 'true',
     });
     expect(config).toMatchObject({
-      NODE_ENV: 'production',
       PORT: 8080,
       CORS_ORIGINS: ['https://a.example', 'https://b.example'],
       LOG_LEVEL: 'warn',
@@ -42,7 +39,7 @@ describe('loadConfig', () => {
   });
 
   it('fails fast when DATABASE_URL is missing', () => {
-    expect(() => loadConfig({})).toThrow(InvalidConfigError);
+    expect(() => loadConfig({})).toThrow(/^Invalid configuration: /);
     expect(() => loadConfig({})).toThrow(/DATABASE_URL/);
   });
 
@@ -59,7 +56,7 @@ describe('loadConfig', () => {
     ['TASKS_LIST_LIMIT', '0'],
     ['PRISMA_LOG_QUERIES', 'yes'],
   ])('rejects invalid %s=%s', (name, value) => {
-    expect(() => loadConfig({ ...validEnv, [name]: value })).toThrow(InvalidConfigError);
+    expect(() => loadConfig({ ...validEnv, [name]: value })).toThrow(/^Invalid configuration: /);
   });
 
   it('never echoes secret values in the error message', () => {
@@ -68,7 +65,7 @@ describe('loadConfig', () => {
     try {
       loadConfig(env);
     } catch (error) {
-      expect(error).toBeInstanceOf(InvalidConfigError);
+      expect(error).toMatchObject({ name: 'InvalidConfigError' });
       expect((error as Error).message).not.toContain('topsecret');
     }
   });

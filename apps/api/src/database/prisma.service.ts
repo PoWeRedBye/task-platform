@@ -1,7 +1,9 @@
-import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
+import type { OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 
-import { JsonLogger } from '../common/logging/json-logger.js';
-import { APP_CONFIG, type AppConfig } from '../env-config.js';
+import { JsonLogger } from '../common/logging/index.js';
+import type { AppConfig } from '../env-config.js';
+import { APP_CONFIG } from '../env-config.js';
 import { PrismaClient } from '../generated/prisma/client.js';
 
 /**

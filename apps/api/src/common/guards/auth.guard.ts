@@ -1,19 +1,14 @@
-import {
-  type CanActivate,
-  type ExecutionContext,
-  HttpStatus,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import type { CanActivate, ExecutionContext } from '@nestjs/common';
+import { HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
-import type { ApiErrorResponseDto } from '../../dto/response/api-error.response.dto.js';
-import type { AuthenticatedUser } from '../../interfaces/authenticated-user.interface.js';
-import { AccessTokenVerifier } from '../../services/access-token-verifier.js';
-import { getRequestContext } from '../context/request-context.js';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
-import { InvalidAccessTokenError } from '../errors/invalid-access-token.error.js';
+import type { ApiErrorResponseDto } from '../../dto/response/index.js';
+import type { AuthenticatedUser } from '../../interfaces/index.js';
+import { AccessTokenVerifier } from '../../services/index.js';
+import { getRequestContext } from '../context/index.js';
+import { IS_PUBLIC_KEY } from '../decorators/index.js';
+import { InvalidAccessTokenError } from '../errors/index.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: AuthenticatedUser;

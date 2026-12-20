@@ -6,7 +6,11 @@ const LABELS: Record<HealthState, string> = {
   offline: 'API unreachable',
 };
 
-export function HealthIndicator({ state }: { state: HealthState }) {
+interface HealthIndicatorProps {
+  state: HealthState;
+}
+
+export function HealthIndicator({ state }: Readonly<HealthIndicatorProps>) {
   return (
     <p className={`health health--${state}`} role="status" aria-live="polite">
       <span className="health__dot" aria-hidden="true" />

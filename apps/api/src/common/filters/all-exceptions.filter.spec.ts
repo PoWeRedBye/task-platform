@@ -1,14 +1,10 @@
 import { jest } from '@jest/globals';
-import {
-  type ArgumentsHost,
-  BadRequestException,
-  HttpException,
-  NotFoundException,
-} from '@nestjs/common';
+import type { ArgumentsHost } from '@nestjs/common';
+import { BadRequestException, HttpException, NotFoundException } from '@nestjs/common';
 
 import { captureLogs } from '../../../test/support/fakes.js';
-import { DatabaseUnavailableError } from '../errors/database-unavailable.error.js';
-import { JsonLogger } from '../logging/json-logger.js';
+import { DatabaseUnavailableError } from '../errors/index.js';
+import { JsonLogger } from '../logging/index.js';
 import { AllExceptionsFilter } from './all-exceptions.filter.js';
 
 function createHost() {
@@ -26,7 +22,7 @@ function createHost() {
 describe('AllExceptionsFilter', () => {
   function setup() {
     const logs = captureLogs();
-    const filter = new AllExceptionsFilter(new JsonLogger('debug', logs.write));
+    const filter = new AllExceptionsFilter(new JsonLogger('debug'));
     return { filter, logs };
   }
 
@@ -78,6 +74,34 @@ describe('AllExceptionsFilter', () => {
       error: 'Bad Gateway',
       message: 'Internal server error',
     });
+  });
+
+  it('hides details of a 5xx HttpException even when its body follows the contract', () => {
+    const { filter } = setup();
+    const { host, status, json } = createHost();
+    const body = { statusCode: 500, error: 'Internal Server Error', message: 'Mongo auth failed' };
+
+    filter.catch(new HttpException(body, 500), host);
+
+    expect(status).toHaveBeenCalledWith(500);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 500,
+      error: 'Internal Server Error',
+      message: 'Internal server error',
+    });
+  });
+
+  it('takes the status from the exception, not from its body', () => {
+    const { filter } = setup();
+    const { host, status, json } = createHost();
+
+    filter.catch(
+      new HttpException({ statusCode: 200, error: 'Conflict', message: 'Already exists' }, 409),
+      host,
+    );
+
+    expect(status).toHaveBeenCalledWith(409);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ statusCode: 409 }));
   });
 
   it('maps DatabaseUnavailableError to 503 and logs the cause server-side only', () => {

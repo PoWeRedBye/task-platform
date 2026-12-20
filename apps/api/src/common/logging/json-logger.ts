@@ -1,17 +1,11 @@
 import type { LoggerService } from '@nestjs/common';
 
 import type { LogLevel } from '../../env-config.js';
-import { getRequestContext } from '../context/request-context.js';
+import { getRequestContext } from '../context/index.js';
 
 const LEVEL_ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
-export type LogFields = Record<string, unknown>;
-
-type Write = (line: string) => void;
-
-const defaultWrite: Write = (line) => {
-  process.stdout.write(`${line}\n`);
-};
+type LogFields = Record<string, unknown>;
 
 /**
  * Writes one JSON object per line to stdout. CloudWatch Logs Insights discovers
@@ -21,10 +15,7 @@ const defaultWrite: Write = (line) => {
  * request context, so all lines of one request can be found with a single filter.
  */
 export class JsonLogger implements LoggerService {
-  constructor(
-    private readonly minLevel: LogLevel = 'info',
-    private readonly write: Write = defaultWrite,
-  ) {}
+  constructor(private readonly minLevel: LogLevel = 'info') {}
 
   debug(message: unknown, ...rest: unknown[]): void {
     this.emit('debug', message, rest);
@@ -38,7 +29,9 @@ export class JsonLogger implements LoggerService {
     this.emit('info', message, rest);
   }
 
+  /** Structured info line: `fields` are added to the JSON object. */
   info(message: string, fields: LogFields = {}): void {
+    if (!this.isEnabled('info')) return;
     this.write(this.format('info', message, fields));
   }
 
@@ -88,14 +81,19 @@ export class JsonLogger implements LoggerService {
 
   private format(level: LogLevel, message: string, fields: LogFields): string {
     const context = getRequestContext();
+    // Caller fields first: they can add keys but never replace the standard ones.
     return JSON.stringify({
+      ...fields,
       timestamp: new Date().toISOString(),
       level,
       message,
-      requestId: context?.requestId,
-      userId: context?.userId,
-      ...fields,
+      requestId: context?.requestId ?? fields.requestId,
+      userId: context?.userId ?? fields.userId,
     });
+  }
+
+  private write(line: string): void {
+    process.stdout.write(`${line}\n`);
   }
 }
 

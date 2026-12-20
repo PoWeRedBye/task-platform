@@ -1,8 +1,10 @@
 'use client';
 
-import { type FormEvent, useId, useState } from 'react';
+import type { SubmitEvent } from 'react';
+import { useId, useState } from 'react';
 
-import { type CreateTaskRequest, TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
+import type { CreateTaskRequest } from '@task-platform/api-types-generator';
+import { TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
 
 import { ApiError } from '@/lib/api-client';
 import { checkTaskTitle } from '@/lib/task-title';
@@ -11,14 +13,15 @@ interface TaskFormProps {
   onCreate: (input: CreateTaskRequest) => Promise<unknown>;
 }
 
-export function TaskForm({ onCreate }: TaskFormProps) {
+export function TaskForm({ onCreate }: Readonly<TaskFormProps>) {
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const inputId = useId();
   const errorId = `${inputId}-error`;
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  // Async handler: it catches its own errors, so the returned promise never rejects.
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     // Mirrors the API rules for instant feedback; the API still validates.
     const checked = checkTaskTitle(title);
@@ -40,7 +43,7 @@ export function TaskForm({ onCreate }: TaskFormProps) {
   }
 
   return (
-    <form className="task-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
+    <form className="task-form" onSubmit={handleSubmit} noValidate>
       <label htmlFor={inputId} className="task-form__label">
         New task
       </label>

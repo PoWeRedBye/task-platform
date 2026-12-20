@@ -2,9 +2,8 @@ import { jest } from '@jest/globals';
 
 import { TEST_ENV } from '../../test/support/test-env.js';
 import { loadConfig } from '../env-config.js';
-import type { AuthenticatedUser } from '../interfaces/authenticated-user.interface.js';
-import type { Task } from '../interfaces/task.interface.js';
-import type { TasksRepository } from '../repository/tasks.repository.js';
+import type { AuthenticatedUser, Task } from '../interfaces/index.js';
+import type { TasksRepository } from '../repository/index.js';
 import { TasksService } from './tasks.service.js';
 
 const user: AuthenticatedUser = { id: 'user-sub-1' };

@@ -18,6 +18,7 @@ export default {
     '<THIRD_PARTY_MODULES>',
     '^@task-platform/(.*)$',
     '^@/(.*)$',
+    '^@test/(.*)$',
     '^[./]',
     '^.*\\.css$',
   ],

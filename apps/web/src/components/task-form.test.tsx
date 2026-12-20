@@ -5,6 +5,8 @@ import { TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
 
 import { ApiError } from '@/lib/api-client';
 
+import { deferred } from '@test/support/fixtures';
+
 import { TaskForm } from './task-form';
 
 describe('TaskForm', () => {
@@ -68,8 +70,8 @@ describe('TaskForm', () => {
   });
 
   it('disables the form while submitting', async () => {
-    let resolve: () => void = () => undefined;
-    const onCreate = jest.fn(() => new Promise<void>((done) => (resolve = done)));
+    const pending = deferred();
+    const onCreate = jest.fn(() => pending.promise);
     render(<TaskForm onCreate={onCreate} />);
 
     await userEvent.type(screen.getByLabelText('New task'), 'Slow');
@@ -77,7 +79,7 @@ describe('TaskForm', () => {
 
     expect(screen.getByRole('button', { name: 'Adding…' })).toBeDisabled();
     expect(screen.getByLabelText('New task')).toBeDisabled();
-    resolve();
+    pending.resolve();
     expect(await screen.findByRole('button', { name: 'Add task' })).toBeEnabled();
   });
 });

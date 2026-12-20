@@ -4,11 +4,12 @@ import { useCallback, useEffect, useState } from 'react';
 
 import type { CreateTaskRequest, TaskDto } from '@task-platform/api-types-generator';
 
-import { type ApiClient, ApiError } from '@/lib/api-client';
+import type { ApiClient } from '@/lib/api-client';
+import { ApiError } from '@/lib/api-client';
 
-export type LoadState = 'loading' | 'ready' | 'error';
+type LoadState = 'loading' | 'ready' | 'error';
 
-export interface UseTasksResult {
+interface UseTasksResult {
   tasks: TaskDto[];
   state: LoadState;
   error: string | null;
@@ -28,6 +29,8 @@ export function useTasks(client: ApiClient): UseTasksResult {
     client
       .listTasks(controller.signal)
       .then((loaded) => {
+        // A late answer for a client that was replaced or unmounted.
+        if (controller.signal.aborted) return;
         setTasks(loaded);
         setState('ready');
         setError(null);

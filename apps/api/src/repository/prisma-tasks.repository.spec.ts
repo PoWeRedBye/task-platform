@@ -1,9 +1,9 @@
 import { jest } from '@jest/globals';
 
-import { DatabaseUnavailableError } from '../common/errors/database-unavailable.error.js';
-import type { PrismaService } from '../database/prisma.service.js';
+import { DatabaseUnavailableError } from '../common/errors/index.js';
+import type { PrismaService } from '../database/index.js';
 import { Prisma } from '../generated/prisma/client.js';
-import { PrismaTasksRepository, isConnectivityError } from './prisma-tasks.repository.js';
+import { PrismaTasksRepository } from './prisma-tasks.repository.js';
 
 const owner = 'user-sub-1';
 
@@ -85,7 +85,7 @@ describe('PrismaTasksRepository', () => {
   });
 });
 
-describe('isConnectivityError', () => {
+describe('PrismaTasksRepository database outages', () => {
   it.each([
     ['initialization error', new Prisma.PrismaClientInitializationError('x', 'test')],
     ['P1001 cannot reach server', knownError('P1001')],
@@ -97,8 +97,10 @@ describe('isConnectivityError', () => {
         'Raw query failed. Message: `Kind: Server selection timeout: No available servers`',
       ),
     ],
-  ])('is true for %s', (_label, error) => {
-    expect(isConnectivityError(error)).toBe(true);
+  ])('reports a %s as DatabaseUnavailableError', async (_label, error) => {
+    const { task, repository } = setup();
+    task.findMany.mockRejectedValue(error);
+    await expect(repository.findMany(owner, 10)).rejects.toBeInstanceOf(DatabaseUnavailableError);
   });
 
   it.each([
@@ -109,7 +111,9 @@ describe('isConnectivityError', () => {
     ['unique constraint violation', knownError('P2002')],
     ['plain error', new Error('Server selection timeout')],
     ['non-error value', 'oops'],
-  ])('is false for %s', (_label, error) => {
-    expect(isConnectivityError(error)).toBe(false);
+  ])('rethrows a %s unchanged', async (_label, error) => {
+    const { task, repository } = setup();
+    task.findMany.mockRejectedValue(error);
+    await expect(repository.findMany(owner, 10)).rejects.toBe(error);
   });
 });

@@ -2,7 +2,7 @@ import { jest } from '@jest/globals';
 import { Test } from '@nestjs/testing';
 
 import type { AuthenticatedUser } from '../interfaces/index.js';
-import { TasksService } from '../services/tasks.service.js';
+import { TasksService } from '../services/index.js';
 import { TasksController } from './tasks.controller.js';
 
 const user: AuthenticatedUser = { id: 'user-sub-1' };

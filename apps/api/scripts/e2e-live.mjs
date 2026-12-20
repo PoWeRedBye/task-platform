@@ -8,7 +8,7 @@
 // including leftovers of an earlier run that failed half-way. Other tasks are never touched.
 import assert from 'node:assert/strict';
 
-export const E2E_PREFIX = '[e2e]';
+const E2E_PREFIX = '[e2e]';
 
 const apiUrl = (process.env.API_URL ?? '').replace(/\/+$/, '');
 const token = process.env.ACCESS_TOKEN ?? '';

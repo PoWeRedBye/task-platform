@@ -8,6 +8,8 @@ import sonarjs from 'eslint-plugin-sonarjs';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+import { conventionRules } from './conventions.js';
+
 /** @type {import('eslint').Linter.Config[]} */
 export const config = [
   {
@@ -38,6 +40,7 @@ export const config = [
       // DTOs are classes only to carry validation/OpenAPI decorators; object literals of the same
       // shape are the normal way to build them (Nest serialises plain objects either way).
       '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
+      ...conventionRules,
     },
   },
   {

@@ -1,7 +1,9 @@
 import type { ArgumentMetadata, BadRequestException } from '@nestjs/common';
+import { Type } from 'class-transformer';
+import { IsObject, IsString, ValidateNested } from 'class-validator';
 
-import { CreateTaskRequestDto } from '../../dto/request/create-task.request.dto.js';
-import { AppValidationPipe, toValidationIssues } from './validation.pipe.js';
+import { CreateTaskRequestDto } from '../../dto/request/index.js';
+import { AppValidationPipe } from './validation.pipe.js';
 
 const body: ArgumentMetadata = { type: 'body', metatype: CreateTaskRequestDto };
 
@@ -55,19 +57,27 @@ describe('AppValidationPipe', () => {
   });
 });
 
-describe('toValidationIssues', () => {
-  it('flattens nested errors into dotted paths', () => {
-    expect(
-      toValidationIssues([
-        {
-          property: 'task',
-          constraints: { isObject: 'task must be an object' },
-          children: [{ property: 'title', constraints: { isString: 'bad' }, children: [] }],
-        },
-      ]),
-    ).toEqual([
-      { path: 'task', message: 'task must be an object' },
-      { path: 'task.title', message: 'bad' },
-    ]);
+describe('AppValidationPipe with nested objects', () => {
+  class TitleDto {
+    @IsString({ message: 'Title must be a string' })
+    title!: string;
+  }
+
+  class WrapperDto {
+    @ValidateNested()
+    @Type(() => TitleDto)
+    @IsObject({ message: 'task must be an object' })
+    task!: TitleDto;
+  }
+
+  it('reports nested fields with dotted paths', async () => {
+    const pipe = new AppValidationPipe();
+    const error: unknown = await pipe
+      .transform({ task: { title: 5 } }, { type: 'body', metatype: WrapperDto })
+      .catch((cause: unknown) => cause);
+
+    expect((error as BadRequestException).getResponse()).toMatchObject({
+      issues: [{ path: 'task.title', message: 'Title must be a string' }],
+    });
   });
 });

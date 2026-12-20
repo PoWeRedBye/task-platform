@@ -1,24 +1,45 @@
 import { jest } from '@jest/globals';
+import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import {
+  CognitoJwtInvalidClientIdError,
   FetchError,
   JwksNotAvailableInCacheError,
+  JwksValidationError,
   JwtExpiredError,
   JwtInvalidSignatureError,
+  JwtParseError,
+  KidNotFoundInJwksError,
+  ParameterValidationError,
 } from 'aws-jwt-verify/error';
 
 import { TEST_ENV } from '../../test/support/test-env.js';
-import { IdentityProviderUnavailableError } from '../common/errors/identity-provider-unavailable.error.js';
-import { InvalidAccessTokenError } from '../common/errors/invalid-access-token.error.js';
-import { CognitoAccessTokenVerifier, type JwtVerifier } from './cognito-access-token-verifier.js';
+import {
+  IdentityProviderUnavailableError,
+  InvalidAccessTokenError,
+} from '../common/errors/index.js';
+import { CognitoAccessTokenVerifier } from './cognito-access-token-verifier.js';
 
-function setup() {
-  const verify = jest.fn<JwtVerifier['verify']>();
-  return { verify, verifier: new CognitoAccessTokenVerifier(TEST_ENV, { verify }) };
+/** Replaces the aws-jwt-verify verifier the class creates; returns its verify mock. */
+function stubCognitoVerifier() {
+  const verify = jest.fn<(token: string) => Promise<{ sub: string }>>();
+  const create = jest
+    .spyOn(CognitoJwtVerifier, 'create')
+    .mockReturnValue({ verify } as unknown as ReturnType<typeof CognitoJwtVerifier.create>);
+  return { verify, create, verifier: new CognitoAccessTokenVerifier(TEST_ENV) };
 }
 
 describe('CognitoAccessTokenVerifier', () => {
+  it('verifies access tokens of the configured pool and client', () => {
+    const { create } = stubCognitoVerifier();
+    expect(create).toHaveBeenCalledWith({
+      userPoolId: TEST_ENV.COGNITO_USER_POOL_ID,
+      clientId: TEST_ENV.COGNITO_CLIENT_ID,
+      tokenUse: 'access',
+    });
+  });
+
   it('returns the token subject as the user id', async () => {
-    const { verify, verifier } = setup();
+    const { verify, verifier } = stubCognitoVerifier();
     verify.mockResolvedValue({ sub: 'abc-123' });
 
     await expect(verifier.verify('token')).resolves.toEqual({ id: 'abc-123' });
@@ -28,8 +49,11 @@ describe('CognitoAccessTokenVerifier', () => {
   it.each([
     ['expired', new JwtExpiredError('expired', 1, '2')],
     ['bad signature', new JwtInvalidSignatureError('bad signature')],
+    ['malformed', new JwtParseError('not a JWT')],
+    ['other client', new CognitoJwtInvalidClientIdError('wrong client', 'a', 'b')],
+    ['unknown key id', new KidNotFoundInJwksError('kid not found')],
   ])('maps a %s token to InvalidAccessTokenError', async (_label, error) => {
-    const { verify, verifier } = setup();
+    const { verify, verifier } = stubCognitoVerifier();
     verify.mockRejectedValue(error);
     await expect(verifier.verify('token')).rejects.toBeInstanceOf(InvalidAccessTokenError);
   });
@@ -37,20 +61,22 @@ describe('CognitoAccessTokenVerifier', () => {
   it.each([
     ['JWKS download failure', new FetchError('https://cognito/jwks', 'timeout')],
     ['JWKS missing from cache', new JwksNotAvailableInCacheError('not cached')],
-  ])('maps a %s to IdentityProviderUnavailableError', async (_label, error) => {
-    const { verify, verifier } = setup();
+    ['malformed JWKS', new JwksValidationError('bad JWKS')],
+    ['verifier misconfiguration', new ParameterValidationError('bad parameter')],
+  ])('maps a %s to IdentityProviderUnavailableError, not to a 401', async (_label, error) => {
+    const { verify, verifier } = stubCognitoVerifier();
     verify.mockRejectedValue(error);
     await expect(verifier.verify('token')).rejects.toBeInstanceOf(IdentityProviderUnavailableError);
   });
 
   it('rethrows unexpected errors unchanged', async () => {
-    const { verify, verifier } = setup();
+    const { verify, verifier } = stubCognitoVerifier();
     const error = new TypeError('bug');
     verify.mockRejectedValue(error);
     await expect(verifier.verify('token')).rejects.toBe(error);
   });
 
-  it('builds a real aws-jwt-verify verifier from the config by default', () => {
+  it('builds a real aws-jwt-verify verifier from the config', () => {
     expect(() => new CognitoAccessTokenVerifier(TEST_ENV)).not.toThrow();
   });
 });

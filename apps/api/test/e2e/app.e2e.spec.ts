@@ -3,13 +3,15 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 
 import { AppModule } from '../../src/app.module.js';
-import { DatabaseUnavailableError } from '../../src/common/errors/database-unavailable.error.js';
-import { IdentityProviderUnavailableError } from '../../src/common/errors/identity-provider-unavailable.error.js';
-import { JsonLogger } from '../../src/common/logging/json-logger.js';
+import {
+  DatabaseUnavailableError,
+  IdentityProviderUnavailableError,
+} from '../../src/common/errors/index.js';
+import { JsonLogger } from '../../src/common/logging/index.js';
 import { configureApp } from '../../src/create-app.js';
 import { loadConfig } from '../../src/env-config.js';
-import { TasksRepository } from '../../src/repository/tasks.repository.js';
-import { AccessTokenVerifier } from '../../src/services/access-token-verifier.js';
+import { TasksRepository } from '../../src/repository/index.js';
+import { AccessTokenVerifier } from '../../src/services/index.js';
 import { FakeAccessTokenVerifier, InMemoryTasksRepository, captureLogs } from '../support/fakes.js';
 import { TEST_ENV } from '../support/test-env.js';
 
@@ -27,7 +29,7 @@ describe('API (e2e, in-memory repository)', () => {
     repository = new InMemoryTasksRepository();
     verifier = new FakeAccessTokenVerifier();
     logs = captureLogs();
-    const logger = new JsonLogger('info', logs.write);
+    const logger = new JsonLogger('info');
     const config = loadConfig({ ...TEST_ENV, TASKS_LIST_LIMIT: '2' });
 
     const moduleRef = await Test.createTestingModule({

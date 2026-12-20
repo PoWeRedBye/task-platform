@@ -1,36 +1,52 @@
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
-import { FetchError, JwksNotAvailableInCacheError, JwtBaseError } from 'aws-jwt-verify/error';
+import {
+  JwtBaseError,
+  JwtInvalidClaimError,
+  JwtInvalidSignatureAlgorithmError,
+  JwtInvalidSignatureError,
+  JwtParseError,
+  JwtWithoutValidKidError,
+  KidNotFoundInJwksError,
+  WaitPeriodNotYetEndedJwkError,
+} from 'aws-jwt-verify/error';
 
-import { IdentityProviderUnavailableError } from '../common/errors/identity-provider-unavailable.error.js';
-import { InvalidAccessTokenError } from '../common/errors/invalid-access-token.error.js';
+import {
+  IdentityProviderUnavailableError,
+  InvalidAccessTokenError,
+} from '../common/errors/index.js';
 import type { AppConfig } from '../env-config.js';
-import type { AuthenticatedUser } from '../interfaces/authenticated-user.interface.js';
+import type { AuthenticatedUser } from '../interfaces/index.js';
 import { AccessTokenVerifier } from './access-token-verifier.js';
 
-/** Minimal shape of aws-jwt-verify's verifier that this class relies on (eases testing). */
-export interface JwtVerifier {
-  verify(token: string): Promise<{ sub: string }>;
-}
+/**
+ * Errors that mean "this token is not acceptable" (→ 401). Every other aws-jwt-verify error is a
+ * problem on our side or Cognito's (JWKS download or content, configuration) and must not be
+ * reported to the user as a bad token.
+ */
+const TOKEN_ERRORS = [
+  JwtParseError,
+  JwtInvalidSignatureError,
+  JwtInvalidSignatureAlgorithmError,
+  JwtInvalidClaimError,
+  JwtWithoutValidKidError,
+  KidNotFoundInJwksError,
+  WaitPeriodNotYetEndedJwkError,
+];
 
 /**
  * Verifies Cognito **access** tokens locally: signature against the pool's JWKS (downloaded once
  * per execution environment and cached), issuer, expiry, `token_use=access` and `client_id`.
  */
 export class CognitoAccessTokenVerifier extends AccessTokenVerifier {
-  private readonly verifier: JwtVerifier;
+  private readonly verifier;
 
-  constructor(
-    config: Pick<AppConfig, 'COGNITO_USER_POOL_ID' | 'COGNITO_CLIENT_ID'>,
-    verifier?: JwtVerifier,
-  ) {
+  constructor(config: Pick<AppConfig, 'COGNITO_USER_POOL_ID' | 'COGNITO_CLIENT_ID'>) {
     super();
-    this.verifier =
-      verifier ??
-      CognitoJwtVerifier.create({
-        userPoolId: config.COGNITO_USER_POOL_ID,
-        clientId: config.COGNITO_CLIENT_ID,
-        tokenUse: 'access',
-      });
+    this.verifier = CognitoJwtVerifier.create({
+      userPoolId: config.COGNITO_USER_POOL_ID,
+      clientId: config.COGNITO_CLIENT_ID,
+      tokenUse: 'access',
+    });
   }
 
   async verify(token: string): Promise<AuthenticatedUser> {
@@ -38,10 +54,11 @@ export class CognitoAccessTokenVerifier extends AccessTokenVerifier {
       const payload = await this.verifier.verify(token);
       return { id: payload.sub };
     } catch (error) {
-      if (error instanceof FetchError || error instanceof JwksNotAvailableInCacheError) {
-        throw new IdentityProviderUnavailableError({ cause: error });
+      if (TOKEN_ERRORS.some((type) => error instanceof type)) {
+        throw new InvalidAccessTokenError({ cause: error });
       }
-      if (error instanceof JwtBaseError) throw new InvalidAccessTokenError({ cause: error });
+      if (error instanceof JwtBaseError)
+        throw new IdentityProviderUnavailableError({ cause: error });
       throw error;
     }
   }

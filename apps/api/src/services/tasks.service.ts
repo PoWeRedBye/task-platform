@@ -1,10 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import type { CreateTaskRequestDto } from '../dto/request/index.js';
-import { APP_CONFIG, type AppConfig } from '../env-config.js';
-import type { AuthenticatedUser } from '../interfaces/authenticated-user.interface.js';
-import type { Task } from '../interfaces/task.interface.js';
-import { TasksRepository } from '../repository/tasks.repository.js';
+import type { AppConfig } from '../env-config.js';
+import { APP_CONFIG } from '../env-config.js';
+import type { AuthenticatedUser, CreateTaskInput, Task } from '../interfaces/index.js';
+import { TasksRepository } from '../repository/index.js';
 
 @Injectable()
 export class TasksService {
@@ -18,8 +17,7 @@ export class TasksService {
     return this.repository.findMany(user.id, this.config.TASKS_LIST_LIMIT);
   }
 
-  /** Input is already validated and trimmed by CreateTaskRequestDto at the HTTP boundary. */
-  async create(user: AuthenticatedUser, input: CreateTaskRequestDto): Promise<Task> {
+  async create(user: AuthenticatedUser, input: CreateTaskInput): Promise<Task> {
     return this.repository.create({ ownerId: user.id, title: input.title });
   }
 

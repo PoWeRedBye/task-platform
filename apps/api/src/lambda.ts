@@ -2,7 +2,7 @@ import { configure as serverlessExpress } from '@codegenie/serverless-express';
 import type { Context, Handler, LambdaFunctionURLEvent, LambdaFunctionURLResult } from 'aws-lambda';
 import 'reflect-metadata';
 
-import { runWithRequestContext } from './common/context/request-context.js';
+import { runWithRequestContext } from './common/context/index.js';
 import { createApp } from './create-app.js';
 
 type FunctionUrlHandler = (
@@ -33,8 +33,8 @@ function getServer(): Promise<Handler> {
  * local emulator), never when tests import this module. A failure is swallowed here and
  * surfaces on the first invocation, which retries the bootstrap.
  */
-export async function prewarm(env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  if (!env.AWS_LAMBDA_FUNCTION_NAME) return;
+async function prewarm(): Promise<void> {
+  if (!process.env.AWS_LAMBDA_FUNCTION_NAME) return;
   await getServer().catch(() => undefined);
 }
 
@@ -49,8 +49,3 @@ export const handler: FunctionUrlHandler = async (event, context) => {
     async () => (await proxy(event, context, () => undefined)) as LambdaFunctionURLResult,
   );
 };
-
-/** Test-only: drops the cached app so each test starts from a cold state. */
-export function resetForTests(): void {
-  server = undefined;
-}

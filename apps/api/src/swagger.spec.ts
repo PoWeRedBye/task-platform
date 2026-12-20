@@ -3,16 +3,16 @@ import { Test } from '@nestjs/testing';
 import { InMemoryTasksRepository } from '../test/support/fakes.js';
 import { TEST_ENV } from '../test/support/test-env.js';
 import { AppModule } from './app.module.js';
-import { JsonLogger } from './common/logging/json-logger.js';
+import { JsonLogger } from './common/logging/index.js';
 import { loadConfig } from './env-config.js';
-import { TasksRepository } from './repository/tasks.repository.js';
+import { TasksRepository } from './repository/index.js';
 import { buildOpenApiDocument } from './swagger.js';
 
 describe('buildOpenApiDocument', () => {
   it('describes every endpoint and its DTO schemas', async () => {
     const config = loadConfig(TEST_ENV);
     const moduleRef = await Test.createTestingModule({
-      imports: [AppModule.forRoot(config, new JsonLogger('error', () => undefined))],
+      imports: [AppModule.forRoot(config, new JsonLogger('error'))],
     })
       .overrideProvider(TasksRepository)
       .useValue(new InMemoryTasksRepository())

@@ -1,33 +1,78 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import type { ApiClient } from '@/lib/api-client';
+import type { HealthResponse } from '@task-platform/api-types-generator';
+
+import { publicApiClient } from '@/lib/api-client';
+
+import { deferred, healthy } from '@test/support/fixtures';
 
 import { useHealth } from './use-health';
 
+jest.mock('@/lib/api-client', () => ({ publicApiClient: { getHealth: jest.fn() } }));
+
+const getHealth = jest.mocked(publicApiClient.getHealth);
+
+function setVisibility(state: DocumentVisibilityState): void {
+  Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+}
+
 describe('useHealth', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    getHealth.mockReset();
+    setVisibility('visible');
+  });
+
   afterEach(() => {
     jest.useRealTimers();
   });
 
-  it('polls while the page is visible and reflects recovery', async () => {
-    jest.useFakeTimers();
-    const getHealth = jest
-      .fn()
-      .mockRejectedValueOnce(new Error('down'))
-      .mockResolvedValue({ status: 'ok', uptime: 5 });
-    const client = { getHealth } as unknown as ApiClient;
+  it('starts as checking and becomes online when the API answers', async () => {
+    getHealth.mockResolvedValue(healthy);
+    const { result } = renderHook(() => useHealth());
 
-    const { result, unmount } = renderHook(() => useHealth(client, 1000));
-    await waitFor(() => expect(result.current).toBe('offline'));
+    expect(result.current).toBe('checking');
+    await waitFor(() => {
+      expect(result.current).toBe('online');
+    });
+  });
+
+  it('polls every 30 seconds and reflects recovery', async () => {
+    getHealth.mockRejectedValueOnce(new Error('down')).mockResolvedValue(healthy);
+    const { result } = renderHook(() => useHealth());
+    await waitFor(() => {
+      expect(result.current).toBe('offline');
+    });
 
     await act(async () => {
-      jest.advanceTimersByTime(1000);
+      await jest.advanceTimersByTimeAsync(30_000);
     });
-    await waitFor(() => expect(result.current).toBe('online'));
+    expect(result.current).toBe('online');
     expect(getHealth).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not poll while the page is hidden', async () => {
+    getHealth.mockResolvedValue(healthy);
+    renderHook(() => useHealth());
+    setVisibility('hidden');
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(90_000);
+    });
+    expect(getHealth).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops polling and ignores late answers after unmount', async () => {
+    const answer = deferred<HealthResponse>();
+    getHealth.mockImplementation(() => answer.promise);
+    const { result, unmount } = renderHook(() => useHealth());
 
     unmount();
-    jest.advanceTimersByTime(5000);
-    expect(getHealth).toHaveBeenCalledTimes(2);
+    answer.resolve(healthy);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    expect(getHealth).toHaveBeenCalledTimes(1);
+    expect(result.current).toBe('checking');
   });
 });

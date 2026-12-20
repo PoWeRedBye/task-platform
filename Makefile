@@ -146,7 +146,7 @@ terraform-init: ## Initialise Terraform (local state)
 .PHONY: terraform-validate
 terraform-validate: ## Check formatting, validate, and run offline plan tests (no AWS access)
 	terraform -chdir=$(TF_DIR) fmt -check -recursive
-	terraform -chdir=$(TF_DIR) init -backend=false -input=false >/dev/null
+	terraform -chdir=$(TF_DIR) init -backend=false -input=false -lockfile=readonly >/dev/null
 	terraform -chdir=$(TF_DIR) validate
 	terraform -chdir=$(TF_DIR) test
 
@@ -191,8 +191,8 @@ terraform-apply: ## Apply the reviewed plan from terraform-plan (creates/changes
 	terraform -chdir=$(TF_DIR) apply -input=false $(TF_PLAN)
 
 .PHONY: deploy
-deploy: ## Build, push and deploy the API image for the current commit (normally done by CI)
-	@git diff --quiet HEAD || { echo "Commit your changes first: the image is tagged with the commit SHA."; exit 1; }
+deploy: ## Build, push and deploy the API image for the current commit (normally done by CI; no e2e check or rollback)
+	@test -z "$$(git status --porcelain)" || { echo "Commit or remove local changes first (untracked files too): the image is tagged with the commit SHA."; exit 1; }
 	@read -r -p "Push image $(GIT_SHA) and update the production Lambda? Type 'deploy': " answer; [ "$$answer" = deploy ]
 	repo_url=$$($(TF_OUTPUT) ecr_repository_url); fn=$$($(TF_OUTPUT) lambda_function_name); url=$$($(TF_OUTPUT) function_url); \
 	aws ecr get-login-password | docker login --username AWS --password-stdin "$${repo_url%%/*}"; \

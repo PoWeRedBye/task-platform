@@ -1,17 +1,10 @@
-import {
-  type ArgumentMetadata,
-  BadRequestException,
-  type ValidationError,
-  ValidationPipe,
-} from '@nestjs/common';
+import type { ArgumentMetadata, ValidationError } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
 
-import type {
-  ApiErrorResponseDto,
-  ValidationIssueDto,
-} from '../../dto/response/api-error.response.dto.js';
+import type { ApiErrorResponseDto, ValidationIssueDto } from '../../dto/response/index.js';
 
 /** Flattens class-validator errors (including nested objects) into `{ path, message }` issues. */
-export function toValidationIssues(errors: ValidationError[], parent = ''): ValidationIssueDto[] {
+function toValidationIssues(errors: ValidationError[], parent = ''): ValidationIssueDto[] {
   return errors.flatMap((error) => {
     const path = parent ? `${parent}.${error.property}` : error.property;
     const own = Object.values(error.constraints ?? {}).map((message) => ({ path, message }));

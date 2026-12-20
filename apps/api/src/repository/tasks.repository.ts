@@ -1,4 +1,4 @@
-import type { NewTask, Task } from '../interfaces/task.interface.js';
+import type { NewTask, Task } from '../interfaces/index.js';
 
 /**
  * Persistence port for tasks. TasksService depends on this abstract class

@@ -1,4 +1,4 @@
-import type { AuthenticatedUser } from '../interfaces/authenticated-user.interface.js';
+import type { AuthenticatedUser } from '../interfaces/index.js';
 
 /**
  * Port for access token verification. The auth guard depends on this abstract class (also the

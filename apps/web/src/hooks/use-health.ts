@@ -2,14 +2,14 @@
 
 import { useEffect, useState } from 'react';
 
-import type { ApiClient } from '@/lib/api-client';
+import { publicApiClient } from '@/lib/api-client';
 
 export type HealthState = 'checking' | 'online' | 'offline';
 
-export const HEALTH_POLL_INTERVAL_MS = 30_000;
+const POLL_INTERVAL_MS = 30_000;
 
 /** Polls GET /health while the page is visible. */
-export function useHealth(client: ApiClient, intervalMs = HEALTH_POLL_INTERVAL_MS): HealthState {
+export function useHealth(): HealthState {
   const [health, setHealth] = useState<HealthState>('checking');
 
   useEffect(() => {
@@ -19,10 +19,11 @@ export function useHealth(client: ApiClient, intervalMs = HEALTH_POLL_INTERVAL_M
       controller.abort();
       controller = new AbortController();
       const { signal } = controller;
-      client
+      publicApiClient
         .getHealth(signal)
-        .then((result) => {
-          if (!signal.aborted) setHealth(result.status === 'ok' ? 'online' : 'offline');
+        .then(() => {
+          // Any 2xx answer means the API is up; errors reject.
+          if (!signal.aborted) setHealth('online');
         })
         .catch(() => {
           if (!signal.aborted) setHealth('offline');
@@ -32,13 +33,13 @@ export function useHealth(client: ApiClient, intervalMs = HEALTH_POLL_INTERVAL_M
     check();
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') check();
-    }, intervalMs);
+    }, POLL_INTERVAL_MS);
 
     return () => {
       clearInterval(timer);
       controller.abort();
     };
-  }, [client, intervalMs]);
+  }, []);
 
   return health;
 }

@@ -9,6 +9,7 @@ import type {
 } from '@task-platform/api-types-generator';
 
 const DEFAULT_TIMEOUT_MS = 10_000;
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
 
 /** Error with a message that is safe to show to users. */
 export class ApiError extends Error {
@@ -31,13 +32,14 @@ export interface ApiClient {
   deleteTask(id: string): Promise<void>;
 }
 
-type Fetch = typeof fetch;
-
-export interface ApiClientAuth {
+interface ApiClientAuth {
   /** Current access token, or null when signed out (the request is then sent without one). */
   getAccessToken: () => string | null;
-  /** Called when the API rejects the token (expired or revoked), before the error is thrown. */
-  onUnauthorized?: () => void;
+  /**
+   * Called with the token the API rejected (expired or revoked), before the error is thrown.
+   * The token lets the caller ignore a late 401 for a session that has already been replaced.
+   */
+  onUnauthorized: (rejectedToken: string) => void;
 }
 
 /** The part of an openapi-fetch result this client needs (success and error variants both fit). */
@@ -47,34 +49,31 @@ interface FetchResult<T> {
   response: Response;
 }
 
+type Perform<T> = (init: {
+  signal: AbortSignal;
+  headers: Record<string, string>;
+}) => Promise<FetchResult<T>>;
+
 /**
  * Typed client generated from the API's OpenAPI document (paths, bodies and responses are
  * checked at compile time), plus timeouts and user-facing error messages.
  */
-export function createApiClient(
-  baseUrl: string,
-  fetchImpl: Fetch = (input, init) => fetch(input, init),
-  auth?: ApiClientAuth,
-): ApiClient {
+export function createApiClient(auth?: ApiClientAuth): ApiClient {
   const client = createClient<paths>({
-    baseUrl: trimTrailingSlashes(baseUrl),
-    fetch: (request) => {
-      const token = auth?.getAccessToken();
-      if (token) request.headers.set('authorization', `Bearer ${token}`);
-      return fetchImpl(request);
-    },
+    baseUrl: trimTrailingSlashes(API_URL),
+    // Resolved per request, not captured once, so the global fetch can be replaced (tests).
+    fetch: (request) => fetch(request),
   });
 
-  async function send<T>(
-    perform: (signal: AbortSignal) => Promise<FetchResult<T>>,
-    callerSignal?: AbortSignal,
-  ): Promise<T> {
+  async function send<T>(perform: Perform<T>, callerSignal?: AbortSignal): Promise<T> {
     const timeout = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
     const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+    const token = auth?.getAccessToken() ?? null;
+    const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
 
     let result: FetchResult<T>;
     try {
-      result = await perform(signal);
+      result = await perform({ signal, headers });
     } catch (error) {
       if (callerSignal?.aborted) throw error;
       throw new ApiError(
@@ -85,24 +84,24 @@ export function createApiClient(
       );
     }
 
-    if (result.response.status === 401) auth?.onUnauthorized?.();
+    if (result.response.status === 401 && token) auth?.onUnauthorized(token);
     if (!result.response.ok) throw toApiError(result.response, result.error);
     // Typed by the generated paths; undefined only for 204 No Content (deleteTask).
     return result.data as T;
   }
 
   return {
-    getHealth: (signal) => send((s) => client.GET('/health', { signal: s }), signal),
-    listTasks: (signal) => send((s) => client.GET('/tasks', { signal: s }), signal),
-    createTask: (input) => send((s) => client.POST('/tasks', { body: input, signal: s })),
+    getHealth: (signal) => send((init) => client.GET('/health', init), signal),
+    listTasks: (signal) => send((init) => client.GET('/tasks', init), signal),
+    createTask: (input) => send((init) => client.POST('/tasks', { ...init, body: input })),
     deleteTask: async (id) => {
-      await send((s) => client.DELETE('/tasks/{id}', { params: { path: { id } }, signal: s }));
+      await send((init) => client.DELETE('/tasks/{id}', { ...init, params: { path: { id } } }));
     },
   };
 }
 
 /** Linear-time equivalent of `url.replace(/\/+$/, '')` (the regex backtracks on long slash runs). */
-export function trimTrailingSlashes(url: string): string {
+function trimTrailingSlashes(url: string): string {
   let end = url.length;
   while (end > 0 && url[end - 1] === '/') end -= 1;
   return url.slice(0, end);
@@ -112,8 +111,7 @@ function toApiError(response: Response, body: unknown): ApiError {
   const { status } = response;
   const requestId = response.headers.get('x-request-id');
   // openapi-fetch parses JSON error bodies; anything else (e.g. a proxy HTML page) arrives as text.
-  const payload: Partial<ApiErrorResponse> =
-    typeof body === 'object' && body !== null ? (body as Partial<ApiErrorResponse>) : {};
+  const payload: Partial<ApiErrorResponse> = typeof body === 'object' && body !== null ? body : {};
   let message = userMessage(status, payload);
   // Server errors are the ones worth reporting: give the user something to quote.
   if (status >= 500 && requestId) message = `${message} (Reference: ${requestId})`;
@@ -126,7 +124,5 @@ function userMessage(status: number, payload: Partial<ApiErrorResponse>): string
   return payload.issues?.[0]?.message ?? payload.message ?? `Request failed (${status})`;
 }
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
-
 /** Client without credentials, for public endpoints (health). */
-export const publicApiClient = createApiClient(API_URL);
+export const publicApiClient = createApiClient();

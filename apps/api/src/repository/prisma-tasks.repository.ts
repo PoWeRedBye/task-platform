@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 
-import { DatabaseUnavailableError } from '../common/errors/database-unavailable.error.js';
-import { PrismaService } from '../database/prisma.service.js';
+import { DatabaseUnavailableError } from '../common/errors/index.js';
+import { PrismaService } from '../database/index.js';
 import { Prisma } from '../generated/prisma/client.js';
-import type { NewTask, Task } from '../interfaces/task.interface.js';
+import type { NewTask, Task } from '../interfaces/index.js';
 import { TasksRepository } from './tasks.repository.js';
 
 const taskSelect = { id: true, title: true, createdAt: true } satisfies Prisma.TaskSelect;
@@ -60,7 +60,7 @@ export class PrismaTasksRepository extends TasksRepository {
   }
 }
 
-export function isConnectivityError(error: unknown): boolean {
+function isConnectivityError(error: unknown): boolean {
   return (
     error instanceof Prisma.PrismaClientInitializationError ||
     (error instanceof Prisma.PrismaClientKnownRequestError &&

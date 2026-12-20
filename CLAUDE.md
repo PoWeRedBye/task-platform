@@ -19,7 +19,8 @@ apps/api        NestJS API. main.ts = local HTTP server, lambda.ts = Lambda hand
                 Layer-first: src/{controllers,services,repository,interfaces,dto/response} with index.ts barrels, one module
                 (app.module.ts), env-config.ts, src/common/{errors,filters,logging,middleware,pipes}, src/database (Prisma).
                 One folder per layer even for a single file; specs next to the file; tests in test/e2e and test/support.
-apps/web        Next.js static UI (components/, hooks/, lib/api-client.ts, lib/auth.ts = Cognito PKCE sign-in)
+apps/web        Next.js static UI: components/ (one component per file), hooks/, lib/ (api-client.ts, auth.ts = Cognito PKCE
+                sign-in, auth-config.ts, browser.ts = the only code that navigates), test/support (shared test fixtures)
 libs/api-types-generator  generated OpenAPI JSON + types (+ TASK_TITLE_MAX_LENGTH read from it). Never edit generated files.
 libs/tsconfig            tsconfig presets (base, backend, library, next); apps `extends` them
 libs/eslint-config       ESLint base/next-js + Prettier config (import sorting); each package has a thin eslint.config.js
@@ -44,7 +45,8 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - New code goes into the matching layer folder (export it from that folder's `index.ts`) and is registered in `app.module.ts`. Do not add feature modules unless the service grows a second domain.
 - Controllers: HTTP only. `TasksService`: business logic. Persistence only via the `TasksRepository` abstract class (also the DI token); `PrismaTasksRepository` is the only Prisma user besides `PrismaService`.
-- Auth: global `AuthGuard` (APP_GUARD) requires a Cognito access token on every route; mark public routes with `@Public()`, get the caller with `@CurrentUser()`. Token checks live behind the `AccessTokenVerifier` abstract class (tests use `FakeAccessTokenVerifier`, tokens `test.<userId>`).
+- Auth: global `AuthGuard` (APP_GUARD) requires a Cognito access token on every route; mark public routes with `@Public()`, get the caller with `@CurrentUser()`. Token checks live behind the `AccessTokenVerifier` abstract class (tests use `FakeAccessTokenVerifier`, tokens `test.<userId>`). Only token problems are 401; JWKS/config/network failures of the verifier are 503 (`IdentityProviderUnavailableError`).
+- Services take domain types (`interfaces/`), never HTTP DTOs.
 - Tasks are owner-scoped: every `TasksRepository` method takes `ownerId` and filters by it. Another user's task must behave exactly like a missing one (404), and `ownerId` is never returned.
 - Map DB connectivity failures to `DatabaseUnavailableError` (→ 503). Mongo outages arrive as P2010 "Server selection timeout", not P1001.
 - All error bodies follow `ApiErrorResponseDto`; validation errors come from `AppValidationPipe` (`issues[{path,message}]`, one per field); `AllExceptionsFilter` hides 5xx details.
@@ -53,8 +55,26 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - Lambda: the Nest app and Prisma client are created once per execution environment (`getServer()` in lambda.ts); Prisma connects lazily.
 - The Lambda image ships an esbuild bundle (`apps/api/scripts/bundle-lambda.mjs` → `lambda.mjs`), not `node_modules`. After adding a runtime dependency, run `make docker-build` and invoke it under RIE: packages that load files by path or optional peers may need an `external` entry. `@IsPhoneNumber` is stubbed out of the bundle.
 
+## Code conventions (API and web)
+
+- Export only what another production module imports. Types used in exported signatures stay exported. `configureApp` is the one export kept for tests (the e2e suite builds the same HTTP stack with fakes).
+- No code that exists only for tests: no optional constructor/function parameters or component props whose only purpose is injecting fakes, no `resetForTests`-style functions. Tests replace boundaries instead: `jest.mock('@/lib/browser')` / `jest.mock('@/lib/api-client')` in the web app, `jest.spyOn` (stdout, `process.hrtime.bigint`, `crypto.randomUUID`, `CognitoJwtVerifier.create`), the global `fetch`, Nest `overrideProvider`, and fresh module imports (`jest.resetModules()` + `await import()`) for module state.
+- Imports are as short as possible: in the API another folder is imported through its `index.js` barrel (`'../services/index.js'`, enforced by `no-restricted-imports`; files of the same folder import each other directly, every layer folder has a barrel); in the web app use `@/…` for `src` and `@test/…` for `test`.
+- Types are imported and exported on their own line (`import type { X } from 'm'` next to `import { y } from 'm'`); `import { type X, y }` is a lint error.
+- `_name` marks an intentionally unused parameter or binding.
+
+## Web rules
+
+- One React component per file (`react/no-multi-comp`). Props are an `interface <Component>Props` right above the component, not exported unless another module needs it, and taken as `Readonly<…Props>`.
+- No props that only pass something down for another component's sake; read build-time config where it is used (`readAuthConfig()`), and keep effects of the browser (navigation) in `lib/browser.ts`.
+- Pass async event handlers directly (`onClick={handleDelete}`); such a handler must catch its own errors.
+- A component renders one thing: lists render list items only; loading, error and empty states are their own components (`LoadingPanel`, `ErrorPanel`, `EmptyState`) chosen by the parent.
+- Web lint is type-aware (`strictTypeChecked`, same as the API).
+
 ## Testing
 
+- Every source file with behaviour has a test next to it (`*.spec.ts` in the API, `*.test.ts(x)` in the web app), including small components, decorators, request DTOs and route pages. No test file: barrels (`index.ts`), interfaces/types, abstract classes, error classes, Nest modules, `main.ts`.
+- Test through the public behaviour of a module (its exported functions, rendered output, HTTP responses), not through internals exported for the test.
 - Backend coverage threshold 80% (statements/branches/functions/lines) enforced in `apps/api/jest.config.mjs`. Do not lower it or add exclusions to pass; only generated code and `main.ts` are excluded.
 - Unit tests never need MongoDB: mock `TasksRepository` / Prisma delegates; HTTP tests use `test/support/fakes.ts` `InMemoryTasksRepository`.
 - Web coverage threshold is also 80 % (`apps/web/jest.config.mjs`).

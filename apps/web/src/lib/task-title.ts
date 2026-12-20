@@ -1,6 +1,6 @@
 import { TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
 
-export type TaskTitleCheck = { ok: true; title: string } | { ok: false; error: string };
+type TaskTitleCheck = { ok: true; title: string } | { ok: false; error: string };
 
 /**
  * Client-side mirror of the API's CreateTaskRequestDto rules, for instant feedback.

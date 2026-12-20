@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 
-import type { Task } from '../../interfaces/task.interface.js';
+import type { Task } from '../../interfaces/index.js';
 
 /** Task as returned by the API. Dates are ISO 8601 strings on the wire. */
 export class TaskResponseDto {

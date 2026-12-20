@@ -1,11 +1,13 @@
-import { type DynamicModule, Module } from '@nestjs/common';
+import type { DynamicModule } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 
-import { AuthGuard } from './common/guards/auth.guard.js';
-import { JsonLogger } from './common/logging/json-logger.js';
+import { AuthGuard } from './common/guards/index.js';
+import { JsonLogger } from './common/logging/index.js';
 import { HealthController, TasksController } from './controllers/index.js';
-import { PrismaModule } from './database/prisma.module.js';
-import { APP_CONFIG, type AppConfig } from './env-config.js';
+import { PrismaModule } from './database/index.js';
+import type { AppConfig } from './env-config.js';
+import { APP_CONFIG } from './env-config.js';
 import { PrismaTasksRepository, TasksRepository } from './repository/index.js';
 import { AccessTokenVerifier, CognitoAccessTokenVerifier, TasksService } from './services/index.js';
 

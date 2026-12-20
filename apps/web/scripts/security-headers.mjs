@@ -1,7 +1,7 @@
 // Builds the Cloudflare Pages `_headers` file for the static export.
 // Kept free of I/O so it can be unit tested; scripts/write-headers.mjs writes it to out/_headers.
 
-export const DEFAULT_API_URL = 'http://localhost:3000';
+const DEFAULT_API_URL = 'http://localhost:3000';
 
 /**
  * @param {string | undefined} apiUrl NEXT_PUBLIC_API_URL used for the build

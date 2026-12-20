@@ -1,7 +1,18 @@
 import { jest } from '@jest/globals';
 import type { Context, LambdaFunctionURLEvent, LambdaFunctionURLResult } from 'aws-lambda';
 
-import { handler, prewarm, resetForTests } from './lambda.js';
+/**
+ * A fresh copy of the handler module, as in a new execution environment: module state (the
+ * cached app) starts empty and the init-phase prewarm runs with the current process.env.
+ */
+async function coldStart(): Promise<FunctionUrlHandler> {
+  jest.resetModules();
+  const module = await import('./lambda.js');
+  return module.handler;
+}
+
+type FunctionUrlHandler = (typeof import('./lambda.js'))['handler'];
+let handler: FunctionUrlHandler;
 
 type LambdaFunctionURLResultObject = Exclude<LambdaFunctionURLResult, string>;
 
@@ -42,15 +53,18 @@ async function invoke(event: LambdaFunctionURLEvent): Promise<LambdaFunctionURLR
 
 describe('Lambda handler (Function URL events)', () => {
   const originalUrl = process.env.DATABASE_URL;
+  const originalLogLevel = process.env.LOG_LEVEL;
   let stdout: jest.SpiedFunction<typeof process.stdout.write>;
 
-  beforeEach(() => {
-    resetForTests();
+  beforeEach(async () => {
     stdout = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    handler = await coldStart();
   });
 
   afterEach(() => {
     process.env.DATABASE_URL = originalUrl;
+    delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+    process.env.LOG_LEVEL = originalLogLevel;
     stdout.mockRestore();
   });
 
@@ -66,6 +80,25 @@ describe('Lambda handler (Function URL events)', () => {
   it('uses the Lambda request id as x-request-id', async () => {
     const result = await invoke(functionUrlEvent('GET', '/health'));
     expect(result.headers?.['x-request-id']).toBe('req-1');
+  });
+
+  it('logs one request line with the Lambda request id', async () => {
+    process.env.LOG_LEVEL = 'info';
+    handler = await coldStart();
+    await invoke(functionUrlEvent('GET', '/health'));
+
+    const requestLines = stdout.mock.calls
+      .map(([chunk]) => String(chunk))
+      .filter((line) => line.includes('"type":"request"'))
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(requestLines).toEqual([
+      expect.objectContaining({
+        message: 'request completed',
+        requestId: 'req-1',
+        path: '/health',
+        statusCode: 200,
+      }),
+    ]);
   });
 
   it('requires a token for task routes, before validation or the database', async () => {
@@ -98,25 +131,24 @@ describe('Lambda handler (Function URL events)', () => {
 
   describe('prewarm (Lambda init phase)', () => {
     it('does nothing outside Lambda', async () => {
-      await prewarm({});
       process.env.DATABASE_URL = 'not-a-mongo-url';
-      // Nothing was built, so the first invocation bootstraps with the invalid config.
+      // Nothing was built at import, so the first invocation bootstraps with the invalid config.
       await expect(invoke(functionUrlEvent('GET', '/health'))).rejects.toThrow(/DATABASE_URL/);
     });
 
     it('builds the app ahead of the first invocation inside Lambda', async () => {
-      await prewarm({ AWS_LAMBDA_FUNCTION_NAME: 'task-platform-test' });
+      process.env.AWS_LAMBDA_FUNCTION_NAME = 'task-platform-test';
+      handler = await coldStart();
       process.env.DATABASE_URL = 'not-a-mongo-url';
-      // Served by the app built during prewarm, before the config was broken.
+      // Served by the app built during the init phase, before the config was broken.
       const result = await invoke(functionUrlEvent('GET', '/health'));
       expect(result.statusCode).toBe(200);
     });
 
     it('swallows a bootstrap failure and lets the first invocation retry', async () => {
+      process.env.AWS_LAMBDA_FUNCTION_NAME = 'task-platform-test';
       process.env.DATABASE_URL = 'not-a-mongo-url';
-      await expect(
-        prewarm({ AWS_LAMBDA_FUNCTION_NAME: 'task-platform-test' }),
-      ).resolves.toBeUndefined();
+      handler = await coldStart();
 
       process.env.DATABASE_URL = originalUrl;
       const result = await invoke(functionUrlEvent('GET', '/health'));

@@ -1,17 +1,11 @@
-import {
-  type ArgumentsHost,
-  Catch,
-  type ExceptionFilter,
-  HttpException,
-  HttpStatus,
-} from '@nestjs/common';
+import type { ArgumentsHost, ExceptionFilter } from '@nestjs/common';
+import { Catch, HttpException, HttpStatus } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { STATUS_CODES } from 'node:http';
 
-import type { ApiErrorResponseDto } from '../../dto/response/api-error.response.dto.js';
-import { DatabaseUnavailableError } from '../errors/database-unavailable.error.js';
-import { IdentityProviderUnavailableError } from '../errors/identity-provider-unavailable.error.js';
-import type { JsonLogger } from '../logging/json-logger.js';
+import type { ApiErrorResponseDto } from '../../dto/response/index.js';
+import { DatabaseUnavailableError, IdentityProviderUnavailableError } from '../errors/index.js';
+import type { JsonLogger } from '../logging/index.js';
 
 /**
  * Converts every error into the ApiErrorResponseDto shape.
@@ -52,12 +46,18 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
+      // 5xx never carries details to the client, whatever the exception says.
+      if (status >= 500) return errorBody(status, 'Internal server error');
       const payload = exception.getResponse();
-      if (isApiErrorResponseDto(payload)) return payload;
+      if (isApiErrorResponseDto(payload)) {
+        const { error, message, issues } = payload;
+        return issues
+          ? { statusCode: status, error, message, issues }
+          : { statusCode: status, error, message };
+      }
       // Errors raised by express middleware (e.g. malformed JSON, body too large)
       // arrive as HttpExceptions with framework-specific bodies; normalise them.
-      const message = typeof payload === 'string' ? payload : exception.message;
-      return errorBody(status, status >= 500 ? 'Internal server error' : message);
+      return errorBody(status, typeof payload === 'string' ? payload : exception.message);
     }
 
     return errorBody(HttpStatus.INTERNAL_SERVER_ERROR, 'Internal server error');
