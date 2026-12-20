@@ -17,7 +17,7 @@ export default {
     // Process entrypoint (listen + exit on failure); exercised by the local smoke run and Docker image.
     '!src/main.ts',
   ],
-  coverageReporters: ['text', 'text-summary', 'lcov'],
+  coverageReporters: ['text', 'text-summary', 'json-summary', 'lcov'],
   coverageThreshold: {
     global: { statements: 80, branches: 80, functions: 80, lines: 80 },
   },

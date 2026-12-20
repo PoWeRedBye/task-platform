@@ -21,8 +21,14 @@ describe('buildOpenApiDocument', () => {
     const document = buildOpenApiDocument(app);
     await app.close();
 
-    expect(Object.keys(document.paths).sort()).toEqual(['/health', '/tasks', '/tasks/{id}']);
-    expect(Object.keys(document.components?.schemas ?? {}).sort()).toEqual([
+    expect(Object.keys(document.paths).sort((a, b) => a.localeCompare(b))).toEqual([
+      '/health',
+      '/tasks',
+      '/tasks/{id}',
+    ]);
+    expect(
+      Object.keys(document.components?.schemas ?? {}).sort((a, b) => a.localeCompare(b)),
+    ).toEqual([
       'ApiErrorResponseDto',
       'CreateTaskRequestDto',
       'HealthResponseDto',

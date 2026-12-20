@@ -54,6 +54,8 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - Backend coverage threshold 80% (statements/branches/functions/lines) enforced in `apps/api/jest.config.mjs`. Do not lower it or add exclusions to pass; only generated code and `main.ts` are excluded.
 - Unit tests never need MongoDB: mock `TasksRepository` / Prisma delegates; HTTP tests use `test/support/fakes.ts` `InMemoryTasksRepository`.
+- Web coverage threshold is also 80 % (`apps/web/jest.config.mjs`).
+- ESLint includes `eslint-plugin-sonarjs` recommended ("Sonar way", cognitive complexity ≤ 15): fix findings by simplifying code, do not disable rules.
 - No `any`, no disabled tests, no broad `eslint-disable`.
 
 ## Infrastructure and safety (require explicit user approval)

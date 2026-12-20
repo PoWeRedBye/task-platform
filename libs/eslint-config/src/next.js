@@ -2,11 +2,14 @@
 import nextVitals from 'eslint-config-next/core-web-vitals';
 import nextTs from 'eslint-config-next/typescript';
 import prettier from 'eslint-config-prettier';
+import sonarjs from 'eslint-plugin-sonarjs';
 
 /** @type {import('eslint').Linter.Config[]} */
 export const config = [
   ...nextVitals,
   ...nextTs,
+  // SonarSource "Sonar way" rules (cognitive complexity, bugs, code smells), no SonarQube needed.
+  sonarjs.configs.recommended,
   prettier,
   {
     rules: {

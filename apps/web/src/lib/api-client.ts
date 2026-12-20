@@ -47,7 +47,7 @@ export function createApiClient(
   fetchImpl: Fetch = (input, init) => fetch(input, init),
 ): ApiClient {
   const client = createClient<paths>({
-    baseUrl: baseUrl.replace(/\/+$/, ''),
+    baseUrl: trimTrailingSlashes(baseUrl),
     fetch: (request) => fetchImpl(request),
   });
 
@@ -84,6 +84,13 @@ export function createApiClient(
       await send((s) => client.DELETE('/tasks/{id}', { params: { path: { id } }, signal: s }));
     },
   };
+}
+
+/** Linear-time equivalent of `url.replace(/\/+$/, '')` (the regex backtracks on long slash runs). */
+export function trimTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === '/') end -= 1;
+  return url.slice(0, end);
 }
 
 function toApiError(status: number, body: unknown): ApiError {

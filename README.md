@@ -181,7 +181,7 @@ Coverage at the time of writing (`make test-coverage`):
 | Package | Tests | Statements | Branches | Functions | Lines  |
 | ------- | ----- | ---------- | -------- | --------- | ------ |
 | api     | 88    | 99.5 %     | 88.2 %   | 98.6 %    | 100 %  |
-| web     | 28    | 95.7 %     | 85.7 %   | 95.7 %    | 97.2 % |
+| web     | 33    | 95.8 %     | 86.1 %   | 95.7 %    | 97.3 % |
 
 Excluded from API coverage: generated Prisma code and `src/main.ts` (process entrypoint, exercised by the Docker/RIE smoke test).
 
@@ -252,19 +252,19 @@ Then: on Atlas, create the `app` user with `readWrite` on `task-platform` only (
 
 `.github/workflows/ci.yml` runs on pull requests, on pushes to `main`, and manually.
 
-| Job             | Runs on                                           | What it does                                                                                                                                                             |
-| --------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `format`        | every run                                         | Prettier check (`pnpm run format:check`)                                                                                                                                 |
-| `lint`          | every run                                         | ESLint, type-aware, shared config from `libs/eslint-config`                                                                                                              |
-| `typecheck`     | every run                                         | `tsc --noEmit` in every package                                                                                                                                          |
-| `test`          | every run                                         | Jest with coverage (API fails under 80 %); uploads the API coverage report                                                                                               |
-| `build`         | every run                                         | Production builds: API (`nest build`), API types lib, static web export                                                                                                  |
-| `api-types`     | every run                                         | Regenerates OpenAPI + client types and fails if the committed files are stale                                                                                            |
-| `audit`         | every run                                         | `pnpm audit --prod --audit-level high` blocks; the full (dev) audit is reported only                                                                                     |
-| `workflow-lint` | every run                                         | actionlint (with shellcheck) on the workflow files                                                                                                                       |
-| `terraform`     | every run                                         | `fmt -check`, `init -backend=false`, `validate`, `terraform test` (offline)                                                                                              |
-| `docker`        | every run                                         | Builds the arm64 Lambda image natively and smoke-tests `/health` through the RIE                                                                                         |
-| `deploy`        | push to `main` only, after every job above passes | OIDC → ECR login → push `:<commit-sha>` → `update-function-code` → wait → `/health` check with retries → **automatic rollback** to the previous image if the check fails |
+| Job             | Runs on                                           | What it does                                                                                                                                                                                                                                            |
+| --------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`        | every run                                         | Prettier check (`pnpm run format:check`)                                                                                                                                                                                                                |
+| `lint`          | every run                                         | ESLint, type-aware, shared config from `libs/eslint-config`, including SonarSource's "Sonar way" rules (`eslint-plugin-sonarjs`: cognitive complexity ≤ 15, bugs, code smells, security hotspots). Findings appear as inline annotations on the PR diff |
+| `typecheck`     | every run                                         | `tsc --noEmit` in every package                                                                                                                                                                                                                         |
+| `test`          | every run                                         | Jest with coverage; API **and** web fail below 80 % on any metric; a coverage table is written to the job summary; uploads the API coverage report                                                                                                      |
+| `build`         | every run                                         | Production builds: API (`nest build`), API types lib, static web export                                                                                                                                                                                 |
+| `api-types`     | every run                                         | Regenerates OpenAPI + client types and fails if the committed files are stale                                                                                                                                                                           |
+| `audit`         | every run                                         | `pnpm audit --prod --audit-level high` blocks; the full (dev) audit is reported only                                                                                                                                                                    |
+| `workflow-lint` | every run                                         | actionlint (with shellcheck) on the workflow files                                                                                                                                                                                                      |
+| `terraform`     | every run                                         | `fmt -check`, `init -backend=false`, `validate`, `terraform test` (offline)                                                                                                                                                                             |
+| `docker`        | every run                                         | Builds the arm64 Lambda image natively and smoke-tests `/health` through the RIE                                                                                                                                                                        |
+| `deploy`        | push to `main` only, after every job above passes | OIDC → ECR login → push `:<commit-sha>` → `update-function-code` → wait → `/health` check with retries → **automatic rollback** to the previous image if the check fails                                                                                |
 
 Each quality gate is a separate job, so a pull request shows one status check per gate. Installation is shared through the composite action `.github/actions/setup`.
 
@@ -274,6 +274,12 @@ Security properties:
 - The IAM trust policy accepts only `repo:<owner>/<name>:environment:production`, so other branches, pull requests and forks cannot assume the role. Workflows use `pull_request`, never `pull_request_target`.
 - Actions are pinned to commit SHAs; default `GITHUB_TOKEN` permissions are empty; checkout does not persist credentials.
 - Images are tagged with the immutable commit SHA; ECR rejects tag overwrites.
+
+### Code quality rules (Sonar way without SonarQube)
+
+`libs/eslint-config` enables `eslint-plugin-sonarjs` (maintained by SonarSource) with its `recommended` config, which mirrors the "Sonar way" profile: about 230 rules, including `cognitive-complexity` (max 15 per function). They run everywhere ESLint runs: the editor, the pre-commit hook and the `lint` CI job. No SonarQube server or token is involved. SonarQube Cloud is free for public repositories and could be added later for dashboards and history; that would mean connecting the repository to an external service.
+
+Coverage: both apps enforce 80 % statements, branches, functions and lines in their Jest config, so the same gate applies locally and in CI.
 
 ### Repository access control
 

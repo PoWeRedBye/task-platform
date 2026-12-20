@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  */
-import { ApiError, createApiClient } from './api-client';
+import { ApiError, createApiClient, trimTrailingSlashes } from './api-client';
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -125,5 +125,17 @@ describe('createApiClient', () => {
     controller.abort();
 
     await expect(client.listTasks(controller.signal)).rejects.toBe(abort);
+  });
+});
+
+describe('trimTrailingSlashes', () => {
+  it.each([
+    ['https://api.example.com', 'https://api.example.com'],
+    ['https://api.example.com/', 'https://api.example.com'],
+    ['https://api.example.com///', 'https://api.example.com'],
+    ['', ''],
+    ['///', ''],
+  ])('%j -> %j', (input, expected) => {
+    expect(trimTrailingSlashes(input)).toBe(expected);
   });
 });

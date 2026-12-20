@@ -4,6 +4,7 @@
 //   export default [...config, { languageOptions: { parserOptions: { tsconfigRootDir: import.meta.dirname } } }];
 import js from '@eslint/js';
 import prettier from 'eslint-config-prettier';
+import sonarjs from 'eslint-plugin-sonarjs';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
@@ -21,6 +22,9 @@ export const config = [
   },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
+  // SonarSource's own rules, "Sonar way" profile: cognitive complexity (max 15), bugs,
+  // code smells and security hotspots, without connecting SonarQube.
+  sonarjs.configs.recommended,
   {
     languageOptions: {
       globals: { ...globals.node, ...globals.jest },
