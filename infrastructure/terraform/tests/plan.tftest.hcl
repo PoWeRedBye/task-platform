@@ -28,7 +28,7 @@ variables {
   ecr_images_to_keep          = 3
   ecr_force_delete            = true
   budget_alert_email          = ""
-  alarm_invocations_per_hour  = 5000
+  alarm_invocations_per_hour  = 1000
   create_github_oidc_provider = true
   github_oidc_subject_prefix  = null
   cognito_domain_prefix       = null
@@ -118,8 +118,8 @@ run "optional_resources_can_be_toggled" {
     error_message = "Both alarms should be created when an email is set."
   }
   assert {
-    condition     = aws_sns_topic_subscription.alarms_email[0].endpoint == "alerts@example.com" && aws_cloudwatch_metric_alarm.invocations_spike[0].threshold == 5000
-    error_message = "Alarms email the alert address; the flood threshold defaults to 5000 per hour."
+    condition     = aws_sns_topic_subscription.alarms_email[0].endpoint == "alerts@example.com" && aws_cloudwatch_metric_alarm.invocations_spike[0].threshold == 1000
+    error_message = "Alarms email the alert address; the flood threshold defaults to 1000 per hour."
   }
   assert {
     condition     = length(aws_iam_openid_connect_provider.github) == 0

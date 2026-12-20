@@ -184,5 +184,5 @@ variable "google_client_secret" {
 variable "alarm_invocations_per_hour" {
   description = "Lambda invocations per hour above which the flood alarm emails (normal use is far below this)."
   type        = number
-  default     = 5000
+  default     = 1000
 }
