@@ -226,7 +226,9 @@ jobs:
     needs: [ci-passed]
     # Only trusted code on main deploys. Pull requests (including forks) never reach
     # this job, and the IAM trust policy only accepts the "production" environment.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # DEPLOY_ENABLED is a repository variable, set to 'true' once the AWS bootstrap
+    # (Terraform + first image) is done; until then main stays green without deploying.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     environment: production

@@ -296,6 +296,8 @@ Local git hooks (husky, installed by `pnpm install`): `pre-commit` runs Prettier
 
 ### GitHub setup
 
+Deployment is off until the repository variable **`DEPLOY_ENABLED`** is `true` (Settings → Secrets and variables → Actions → Variables). Set it after the first manual deploy, together with the environment variables below.
+
 1. Create an environment named **`production`** (Settings → Environments). Optionally require reviewers and restrict it to `main`.
 2. Add these environment **variables** (not secrets; none of them are sensitive) from `terraform output`:
    - `AWS_DEPLOY_ROLE_ARN` = `github_deploy_role_arn`
