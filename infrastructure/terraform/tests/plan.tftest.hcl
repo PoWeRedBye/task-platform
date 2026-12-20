@@ -46,6 +46,26 @@ run "defaults_are_low_cost_and_locked_down" {
   command = plan
 
   assert {
+    condition     = aws_cloudwatch_metric_alarm.kill_switch.period == 300 && aws_cloudwatch_metric_alarm.kill_switch.threshold == 3000
+    error_message = "The kill switch counts invocations per 5 minutes, threshold 3000 by default."
+  }
+  assert {
+    condition     = jsondecode(aws_sfn_state_machine.kill_switch.definition).States.SwitchOff.Parameters == { FunctionName = "task-platform-prod-api", ReservedConcurrentExecutions = 0 }
+    error_message = "The kill switch sets the API's reserved concurrency to 0."
+  }
+  assert {
+    condition = jsondecode(aws_cloudwatch_event_rule.kill_switch.event_pattern).detail == {
+      alarmName = ["task-platform-prod-api-kill-switch"]
+      state     = { value = ["ALARM"] }
+    }
+    error_message = "Only this alarm going into ALARM switches the API off; nothing switches it back on automatically."
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.kill_switch.alarm_actions) == 0
+    error_message = "Without an alert email there is nobody to notify, but the switch still works."
+  }
+
+  assert {
     condition     = !contains(keys(aws_lambda_function.api.environment[0].variables), "DATABASE_URL")
     error_message = "The connection string must not be in the Lambda configuration."
   }
@@ -146,6 +166,14 @@ run "optional_resources_can_be_toggled" {
     condition     = aws_ecr_repository.api.force_delete == false
     error_message = "Long-lived stacks can keep their images on destroy."
   }
+}
+
+run "rejects_a_kill_switch_threshold_that_trips_in_normal_use" {
+  command = plan
+  variables {
+    kill_switch_invocations_per_5min = 50
+  }
+  expect_failures = [var.kill_switch_invocations_per_5min]
 }
 
 run "rejects_mutable_latest_tag" {

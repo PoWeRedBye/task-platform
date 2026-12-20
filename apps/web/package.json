@@ -15,6 +15,7 @@
     "e2e:live": "E2E_LIVE=1 playwright test --project=live"
   },
   "dependencies": {
+    "@tanstack/react-query": "5.108.7",
     "@task-platform/api-types-generator": "workspace:*",
     "next": "16.5.3",
     "openapi-fetch": "0.17.0",

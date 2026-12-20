@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import { USER_EMAIL } from './support/fake-backend';
 import { expect, test } from './support/test';
@@ -9,6 +9,13 @@ async function signIn(page: Page): Promise<void> {
   await page.goto('/');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByLabel('Account')).toContainText(USER_EMAIL);
+}
+
+/** Five clicks on the same element in one task, before React can re-render it as disabled. */
+function clickFiveTimesAtOnce(button: Locator): Promise<void> {
+  return button.evaluate((element: HTMLElement) => {
+    for (let click = 0; click < 5; click += 1) element.click();
+  });
 }
 
 function storedRefreshToken(page: Page): Promise<string | null> {
@@ -142,4 +149,45 @@ test('unknown paths get the 404 page with status 404', async ({ page, backend: _
 
   expect(response?.status()).toBe(404);
   await expect(page.getByText('Page not found')).toBeVisible();
+});
+
+test('a slow create or delete is sent once however often the button is pressed', async ({
+  page,
+  backend,
+}) => {
+  await signIn(page);
+  backend.writeDelayMs = 800;
+
+  await page.getByLabel('New task').fill('Only once');
+  const add = page.getByRole('button', { name: 'Add task' });
+  await clickFiveTimesAtOnce(add);
+  await expect(page.getByRole('button', { name: 'Adding…' })).toBeDisabled();
+  await expect(page.getByRole('list', { name: 'Tasks' }).getByText('Only once')).toBeVisible();
+  const [created] = backend.tasks;
+
+  const remove = page.getByRole('button', { name: 'Delete task "Only once"' });
+  await clickFiveTimesAtOnce(remove);
+  await expect(page.getByText('No tasks yet')).toBeVisible();
+
+  expect(backend.writes).toEqual(['POST /tasks', `DELETE /tasks/${created?.id ?? ''}`]);
+});
+
+test('after a create the list is fetched again and shows tasks added elsewhere', async ({
+  page,
+  backend,
+}) => {
+  await signIn(page);
+  await expect(page.getByText('No tasks yet')).toBeVisible();
+  // Another tab or device adds a task; this tab does not know about it yet.
+  backend.tasks.push({
+    id: 'elsewhere',
+    title: 'From the phone',
+    createdAt: new Date(0).toISOString(),
+  });
+
+  await page.getByLabel('New task').fill('From the laptop');
+  await page.getByRole('button', { name: 'Add task' }).click();
+
+  const list = page.getByRole('list', { name: 'Tasks' });
+  await expect(list.getByRole('listitem')).toHaveText([/From the laptop/, /From the phone/]);
 });

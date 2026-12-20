@@ -9,7 +9,7 @@ terraform {
   }
 
   # State lives in the S3 bucket from infrastructure/bootstrap: versioned, encrypted (SSE-S3),
-  # private, TLS only, locked with S3's own lock file. It contains the DATABASE_URL secret.
+  # private, TLS only, locked with S3's own lock file. No secrets: the connection string is write-only.
   # Offline checks (make terraform-validate, CI) run `init -backend=false` and never touch it.
   backend "s3" {
     bucket       = "task-platform-tfstate-616407364236"

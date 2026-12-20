@@ -1,7 +1,7 @@
 'use client';
 
 import type { SubmitEvent } from 'react';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import type { CreateTaskRequest } from '@task-platform/api-types-generator';
 import { TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
@@ -17,12 +17,16 @@ export function TaskForm({ onCreate }: Readonly<TaskFormProps>) {
   const [title, setTitle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Set synchronously, before React re-renders the disabled button: a second click or Enter in
+  // the same moment must not send the request again.
+  const inFlight = useRef(false);
   const inputId = useId();
   const errorId = `${inputId}-error`;
 
   // Async handler: it catches its own errors, so the returned promise never rejects.
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
     // Mirrors the API rules for instant feedback; the API still validates.
     const checked = checkTaskTitle(title);
     if (!checked.ok) {
@@ -30,6 +34,7 @@ export function TaskForm({ onCreate }: Readonly<TaskFormProps>) {
       return;
     }
 
+    inFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -38,6 +43,7 @@ export function TaskForm({ onCreate }: Readonly<TaskFormProps>) {
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : 'Could not create the task.');
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   }

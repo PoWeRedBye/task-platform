@@ -13,11 +13,13 @@ import type { ApiClient } from '@/lib/api-client';
 interface TaskBoardProps {
   /** Client signed in as the current user. */
   client: ApiClient;
+  /** Cognito `sub`: the cache key of this user's tasks. */
+  userId: string;
 }
 
 /** The signed-in user's tasks: create form and list. */
-export function TaskBoard({ client }: Readonly<TaskBoardProps>) {
-  const { tasks, state, error, reload, createTask, deleteTask } = useTasks(client);
+export function TaskBoard({ client, userId }: Readonly<TaskBoardProps>) {
+  const { tasks, state, error, reload, createTask, deleteTask } = useTasks(client, userId);
 
   let content: ReactNode;
   if (state === 'loading') {

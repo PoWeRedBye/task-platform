@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToString } from 'react-dom/server';
 
@@ -14,6 +14,7 @@ import {
   testAuthConfig,
   tokenReply,
 } from '@test/support/fixtures';
+import { renderWithQuery } from '@test/support/query';
 
 import { AuthenticatedApp } from './authenticated-app';
 
@@ -38,7 +39,7 @@ function currentAuth(): NonNullable<Parameters<typeof createApiClient>[0]> {
 async function renderSignedIn(accessToken = 'token-ann'): Promise<void> {
   sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
   fetchMock.mockResolvedValueOnce(tokenReply(accessToken, 'refresh-2'));
-  render(<AuthenticatedApp config={testAuthConfig} />);
+  renderWithQuery(<AuthenticatedApp config={testAuthConfig} />);
   await screen.findByText('Mine');
 }
 
@@ -60,7 +61,7 @@ describe('AuthenticatedApp', () => {
   });
 
   it('shows the welcome panel when signed out', async () => {
-    render(<AuthenticatedApp config={testAuthConfig} />);
+    renderWithQuery(<AuthenticatedApp config={testAuthConfig} />);
 
     expect(screen.getByRole('heading', { name: 'Your personal task list' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
@@ -74,7 +75,7 @@ describe('AuthenticatedApp', () => {
     sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
     fetchMock.mockReturnValue(new Promise<never>(() => undefined));
 
-    render(<AuthenticatedApp config={testAuthConfig} />);
+    renderWithQuery(<AuthenticatedApp config={testAuthConfig} />);
 
     expect(screen.getByRole('status')).toHaveTextContent('Loading…');
   });

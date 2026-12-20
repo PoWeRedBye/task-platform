@@ -36,7 +36,7 @@ export function AuthenticatedApp({ config }: Readonly<AuthenticatedAppProps>) {
       <AccountBar email={session.email} onSignOut={signOut} />
       {/* Keyed by user: another user signing in starts from an empty board instead of showing
           the previous user's tasks while loading; a renewed token keeps the board as it is. */}
-      <TaskBoard key={session.userId} client={client} />
+      <TaskBoard key={session.userId} client={client} userId={session.userId} />
     </>
   );
 }

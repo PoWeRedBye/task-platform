@@ -1,6 +1,6 @@
 # Email alarms for the public Function URL. Within the AWS free tier: 10 standard alarms and
 # 1,000 SNS email notifications per month. The email subscription must be confirmed once from
-# the message AWS sends. Alarms notify; they do not throttle or stop anything.
+# the message AWS sends. These alarms only notify; kill-switch.tf is the one that stops the API.
 locals {
   alarms_enabled = var.budget_alert_email != ""
 }

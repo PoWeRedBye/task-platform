@@ -192,6 +192,22 @@ variable "google_client_secret" {
   }
 }
 
+variable "kill_switch_invocations_per_5min" {
+  description = <<-EOT
+    API invocations in 5 minutes above which the kill switch sets the function's reserved
+    concurrency to 0 (the API stops until `make api-enable`). Observed peak so far: 43 (CI e2e
+    plus manual checks); one active user makes about 10-20 (health polling every 30 s plus
+    actions). Raise it when real traffic grows.
+  EOT
+  type        = number
+  default     = 3000
+
+  validation {
+    condition     = var.kill_switch_invocations_per_5min >= 100
+    error_message = "kill_switch_invocations_per_5min below 100 would switch the API off during normal use."
+  }
+}
+
 variable "alarm_invocations_per_hour" {
   description = "Lambda invocations per hour above which the flood alarm emails (normal use is far below this)."
   type        = number

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import type { TaskDto } from '@task-platform/api-types-generator';
 
@@ -19,9 +19,13 @@ interface TaskItemProps {
 export function TaskItem({ task, onDelete }: Readonly<TaskItemProps>) {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Set synchronously, before React re-renders the disabled button (see TaskForm).
+  const inFlight = useRef(false);
 
   // Async handler: it catches its own errors, so the returned promise never rejects.
   async function handleDelete() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setDeleting(true);
     setError(null);
     try {
@@ -29,6 +33,7 @@ export function TaskItem({ task, onDelete }: Readonly<TaskItemProps>) {
       // On success the item is removed from the list and unmounts.
     } catch (cause) {
       setError(cause instanceof ApiError ? cause.message : 'Could not delete the task.');
+      inFlight.current = false;
       setDeleting(false);
     }
   }

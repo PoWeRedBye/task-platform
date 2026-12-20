@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 
 import type { CreateTaskRequest, TaskDto } from '@task-platform/api-types-generator';
 
@@ -18,60 +19,68 @@ interface UseTasksResult {
   deleteTask: (id: string) => Promise<void>;
 }
 
-export function useTasks(client: ApiClient): UseTasksResult {
-  const [tasks, setTasks] = useState<TaskDto[]>([]);
-  const [state, setState] = useState<LoadState>('loading');
-  const [error, setError] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
+/** The user's tasks: one query, and mutations that update its cache and then refetch it. */
+export function useTasks(client: ApiClient, userId: string): UseTasksResult {
+  const queryClient = useQueryClient();
+  const queryKey = ['tasks', userId];
 
-  useEffect(() => {
-    const controller = new AbortController();
-    client
-      .listTasks(controller.signal)
-      .then((loaded) => {
-        // A late answer for a client that was replaced or unmounted.
-        if (controller.signal.aborted) return;
-        setTasks(loaded);
-        setState('ready');
-        setError(null);
-      })
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
-        setError(cause instanceof ApiError ? cause.message : 'Could not load tasks.');
-        setState('error');
-      });
-    return () => {
-      controller.abort();
-    };
-  }, [client, reloadKey]);
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => client.listTasks(signal),
+  });
 
-  const reload = useCallback(() => {
-    setState('loading');
-    setReloadKey((key) => key + 1);
-  }, []);
+  // After every change (success or failure) the list is fetched again, so the board shows what
+  // the server has. The cache is also updated right away, so the change shows without waiting.
+  // onSettled returns this promise, so a mutation stays pending until the fresh list is in.
+  const refresh = () => queryClient.invalidateQueries({ queryKey });
 
-  const createTask = useCallback(
-    async (input: CreateTaskRequest) => {
-      const created = await client.createTask(input);
-      // The API lists newest first; keep the same order without refetching.
-      setTasks((current) => [created, ...current]);
-      return created;
+  const create = useMutation({
+    mutationFn: (input: CreateTaskRequest) => client.createTask(input),
+    // The API lists newest first; keep the same order until the fresh list arrives.
+    onSuccess: (created) => {
+      queryClient.setQueryData<TaskDto[]>(queryKey, (current = []) => [created, ...current]);
     },
-    [client],
-  );
+    onSettled: refresh,
+  });
 
-  const deleteTask = useCallback(
-    async (id: string) => {
+  const remove = useMutation({
+    mutationFn: async (id: string) => {
       try {
         await client.deleteTask(id);
       } catch (cause) {
         // 404: someone else already deleted it, so the desired state is reached.
         if (!(cause instanceof ApiError && cause.status === 404)) throw cause;
       }
-      setTasks((current) => current.filter((task) => task.id !== id));
     },
-    [client],
-  );
+    onSuccess: (_result, id) => {
+      queryClient.setQueryData<TaskDto[]>(queryKey, (current = []) =>
+        current.filter((task) => task.id !== id),
+      );
+    },
+    onSettled: refresh,
+  });
 
-  return { tasks, state, error, reload, createTask, deleteTask };
+  const { refetch } = query;
+  const reload = useCallback(() => {
+    void refetch();
+  }, [refetch]);
+
+  let state: LoadState = 'loading';
+  if (query.isSuccess) state = 'ready';
+  // A reload after an error shows the loading state again.
+  else if (query.isError && !query.isFetching) state = 'error';
+
+  let error: string | null = null;
+  if (state === 'error') {
+    error = query.error instanceof ApiError ? query.error.message : 'Could not load tasks.';
+  }
+
+  return {
+    tasks: query.data ?? [],
+    state,
+    error,
+    reload,
+    createTask: create.mutateAsync,
+    deleteTask: remove.mutateAsync,
+  };
 }

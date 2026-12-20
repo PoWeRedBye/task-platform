@@ -153,7 +153,7 @@ docker-stop: ## Stop the local Lambda emulator container
 ##@ Infrastructure (read-only)
 
 .PHONY: terraform-init
-terraform-init: ## Initialise Terraform (local state)
+terraform-init: ## Initialise Terraform (state in S3)
 	terraform -chdir=$(TF_DIR) init -input=false
 
 .PHONY: terraform-validate
@@ -175,6 +175,12 @@ terraform-plan: ## Plan against the real account (needs aws-login, terraform.tfv
 e2e-live: ## End-to-end check of the deployed API as the e2e users (AWS_PROFILE; E2E_* credentials in apps/api/.env)
 	@set -a; . apps/api/.env; set +a; \
 	AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=eu-north-1 apps/api/scripts/e2e-live.sh
+
+.PHONY: api-status
+api-status: ## Show whether the flood kill switch has switched the API off (reserved concurrency 0)
+	@fn=$$($(TF_OUTPUT) lambda_function_name); \
+	c=$$(aws lambda get-function-concurrency --function-name "$$fn" --query ReservedConcurrentExecutions --output text); \
+	if [ "$$c" = 0 ]; then echo "$$fn is SWITCHED OFF by the kill switch (make api-enable)"; else echo "$$fn is on (reserved concurrency: $$c)"; fi
 
 .PHONY: aws-login
 aws-login: ## Log in to AWS through the console sign-in (aws login; temporary credentials) using AWS_PROFILE
@@ -205,6 +211,12 @@ terraform-apply: ## Apply the reviewed plan from terraform-plan (creates/changes
 	@test -f $(TF_DIR)/$(TF_PLAN) || { echo "Run make terraform-plan first and review it."; exit 1; }
 	@read -r -p "Apply $(TF_PLAN) to AWS account $$(aws sts get-caller-identity --query Account --output text)? Type 'apply': " answer; [ "$$answer" = apply ]
 	terraform -chdir=$(TF_DIR) apply -input=false $(TF_PLAN)
+
+.PHONY: api-enable
+api-enable: ## Switch the API back on after the flood kill switch (removes the reserved concurrency of 0)
+	@fn=$$($(TF_OUTPUT) lambda_function_name); \
+	read -r -p "Switch $$fn back on? Check the request logs for the flood first. Type 'enable': " answer; \
+	[ "$$answer" = enable ] && aws lambda delete-function-concurrency --function-name "$$fn" && echo "$$fn is on again"
 
 .PHONY: deploy
 deploy: ## Build, push and deploy the API image for the current commit (normally done by CI; no e2e check or rollback)

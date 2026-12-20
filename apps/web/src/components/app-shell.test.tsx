@@ -1,8 +1,9 @@
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 
 import { publicApiClient } from '@/lib/api-client';
 
 import { healthy } from '@test/support/fixtures';
+import { renderWithQuery } from '@test/support/query';
 
 import { AppShell } from './app-shell';
 
@@ -26,7 +27,7 @@ afterEach(() => {
 
 describe('AppShell', () => {
   it('shows the API status and the sign-in panel', async () => {
-    render(<AppShell />);
+    renderWithQuery(<AppShell />);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Tasks' })).toBeInTheDocument();
     expect(await screen.findByText('API online')).toBeInTheDocument();
@@ -35,7 +36,7 @@ describe('AppShell', () => {
 
   it('explains a build without sign-in configuration', async () => {
     delete process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID;
-    render(<AppShell />);
+    renderWithQuery(<AppShell />);
 
     expect(screen.getByRole('alert')).toHaveTextContent('Sign-in is not configured');
     expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument();

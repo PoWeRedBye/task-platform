@@ -19,6 +19,10 @@ export interface FakeBackend {
   rejectNextApiRequest: boolean;
   /** Refuse every refresh token, as after a revocation elsewhere. */
   refuseRefreshTokens: boolean;
+  /** Creates and deletes received, as `POST /tasks` / `DELETE /tasks/<id>`. */
+  writes: string[];
+  /** Answer creates and deletes only after this many milliseconds, like a slow network. */
+  writeDelayMs: number;
 }
 
 function base64Url(value: unknown): string {
@@ -37,6 +41,8 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
     revoked: [],
     rejectNextApiRequest: false,
     refuseRefreshTokens: false,
+    writes: [],
+    writeDelayMs: 0,
   };
   const validAccessTokens = new Set<string>();
   let currentRefreshToken: string | null = null;
@@ -79,6 +85,10 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
       return json(route, 401, { statusCode: 401, error: 'Unauthorized', message: 'Invalid token' });
     }
     if (path === '/tasks' && request.method() === 'GET') return json(route, 200, backend.tasks);
+    if (request.method() === 'POST' || request.method() === 'DELETE') {
+      backend.writes.push(`${request.method()} ${path}`);
+      await new Promise((resolve) => setTimeout(resolve, backend.writeDelayMs));
+    }
     if (path === '/tasks' && request.method() === 'POST') {
       const { title } = request.postDataJSON() as { title: string };
       const task = { id: `task-${String(Date.now())}`, title, createdAt: new Date().toISOString() };

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
@@ -81,5 +81,34 @@ describe('TaskForm', () => {
     expect(screen.getByLabelText('New task')).toBeDisabled();
     pending.resolve();
     expect(await screen.findByRole('button', { name: 'Add task' })).toBeEnabled();
+  });
+
+  it('sends one request for rapid repeated submits, before the button is disabled', async () => {
+    const pending = deferred();
+    const onCreate = jest.fn(() => pending.promise);
+    render(<TaskForm onCreate={onCreate} />);
+    await userEvent.type(screen.getByLabelText('New task'), 'Once');
+    const button = screen.getByRole('button', { name: 'Add task' });
+
+    // All clicks land before React re-renders the disabled button.
+    act(() => {
+      for (let click = 0; click < 5; click += 1) button.click();
+    });
+
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    pending.resolve();
+    expect(await screen.findByRole('button', { name: 'Add task' })).toBeEnabled();
+  });
+
+  it('accepts the next task once the previous one is saved', async () => {
+    const onCreate = jest.fn().mockResolvedValue(undefined);
+    render(<TaskForm onCreate={onCreate} />);
+
+    await userEvent.type(screen.getByLabelText('New task'), 'First');
+    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
+    await userEvent.type(screen.getByLabelText('New task'), 'Second');
+    await userEvent.click(screen.getByRole('button', { name: 'Add task' }));
+
+    expect(onCreate.mock.calls).toEqual([[{ title: 'First' }], [{ title: 'Second' }]]);
   });
 });

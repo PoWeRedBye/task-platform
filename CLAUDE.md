@@ -24,7 +24,8 @@ apps/web        Next.js static UI: components/ (one component per file), hooks/,
 libs/api-types-generator  generated OpenAPI JSON + types (+ TASK_TITLE_MAX_LENGTH read from it). Never edit generated files.
 libs/tsconfig            tsconfig presets (base, backend, library, next); apps `extends` them
 libs/eslint-config       ESLint base/next-js + Prettier config (import sorting); each package has a thin eslint.config.js
-infrastructure/terraform  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, optional budget + email alarms
+infrastructure/terraform  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, flood kill switch (kill-switch.tf),
+                          optional budget + email alarms
                           (state in S3: bucket task-platform-tfstate-<account>, key task-platform/prod.tfstate)
 infrastructure/bootstrap  the S3 state bucket itself (its own state is in the same bucket, key bootstrap.tfstate)
 .github/workflows/ci.yml  verify → terraform → docker → deploy (main only)
@@ -70,6 +71,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - One React component per file (`react/no-multi-comp`). Props are an `interface <Component>Props` right above the component, not exported unless another module needs it, and taken as `Readonly<…Props>`.
 - No props that only pass something down for another component's sake; read build-time config where it is used (`readAuthConfig()`), and keep effects of the browser (navigation) in `lib/browser.ts`.
+- Server state goes through TanStack Query (`useQuery`/`useMutation` in `hooks/`); mutations update the cache and invalidate the query. Tests wrap renders with `@test/support/query` (fresh client, no retries). Buttons that send a write are disabled while it runs and guard against repeated clicks with a ref.
 - Pass async event handlers directly (`onClick={handleDelete}`); such a handler must catch its own errors.
 - A component renders one thing: lists render list items only; loading, error and empty states are their own components (`LoadingPanel`, `ErrorPanel`, `EmptyState`) chosen by the parent.
 - CSP has no `'unsafe-inline'`: `scripts/write-headers.mjs` hashes the inline scripts of the export into `script-src`, `style-src` is `'self'`. Never add inline `<style>`/`style="…"` in HTML or third-party scripts; React `style` props are fine (set via the DOM).
@@ -92,5 +94,6 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - `terraform plan`, `validate`, `test`, Docker builds and local containers are fine.
 - Secrets: in AWS the connection string is the SSM SecureString `/task-platform/prod/database-url` (Terraform `value_wo` from the ephemeral `TF_VAR_database_url`, required for every plan/apply; written only when `database_url_version` changes; never in state, plan or Lambda env), read by `resolveDatabaseUrl()` at cold start; locally `DATABASE_URL` in `apps/api/.env` wins. Never commit `.env`, `*.tfvars`, `*.tfstate`. Terraform state is remote (S3, locked): there is no local state file; offline checks use `init -backend=false`. Never `terraform state rm/push` or `force-unlock` without the user's OK.
 - Cost: no NAT Gateway, API Gateway, ALB, EC2/RDS, provisioned concurrency, KMS CMKs or paid monitoring. Explain cost before adding any AWS resource. Keep arm64, 7-day log retention, ECR lifecycle (3 images), region eu-north-1 (account home Region).
+- Flood kill switch (`kill-switch.tf`): more than `kill_switch_invocations_per_5min` invocations in 5 minutes sets the API's reserved concurrency to 0 (alarm → EventBridge → Step Functions, no custom code). Re-enabling (`make api-enable`) is the user's decision, like any change to AWS; `make api-status` is read-only. A `terraform apply` also re-enables it: mention that when a plan shows `reserved_concurrent_executions` changing. Never test the switch against the live API without the user's OK (it takes the API offline).
 - Terraform ignores `image_uri` drift on purpose (CI deploys images). Image tags are commit SHAs; ECR tags are immutable.
 - Lambda container images must be pushed with `--provenance=false --sbom=false`.

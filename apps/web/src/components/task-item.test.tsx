@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { ApiError } from '@/lib/api-client';
@@ -37,6 +37,19 @@ describe('TaskItem', () => {
     expect(button).toHaveTextContent('Deleting…');
     expect(screen.getByRole('listitem')).toHaveAttribute('aria-busy', 'true');
     pending.resolve();
+  });
+
+  it('sends one delete for rapid repeated clicks, before the button is disabled', () => {
+    const onDelete = jest.fn(() => deferred().promise);
+    const button = renderItem(onDelete);
+
+    // All clicks land before React re-renders the disabled button.
+    act(() => {
+      for (let click = 0; click < 5; click += 1) button.click();
+    });
+
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
   });
 
   it.each([

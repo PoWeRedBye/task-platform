@@ -5,6 +5,7 @@ import type { HealthResponse } from '@task-platform/api-types-generator';
 import { publicApiClient } from '@/lib/api-client';
 
 import { deferred, healthy } from '@test/support/fixtures';
+import { queryWrapper } from '@test/support/query';
 
 import { useHealth } from './use-health';
 
@@ -29,7 +30,7 @@ describe('useHealth', () => {
 
   it('starts as checking and becomes online when the API answers', async () => {
     getHealth.mockResolvedValue(healthy);
-    const { result } = renderHook(() => useHealth());
+    const { result } = renderHook(() => useHealth(), { wrapper: queryWrapper() });
 
     expect(result.current).toBe('checking');
     await waitFor(() => {
@@ -39,7 +40,7 @@ describe('useHealth', () => {
 
   it('polls every 30 seconds and reflects recovery', async () => {
     getHealth.mockRejectedValueOnce(new Error('down')).mockResolvedValue(healthy);
-    const { result } = renderHook(() => useHealth());
+    const { result } = renderHook(() => useHealth(), { wrapper: queryWrapper() });
     await waitFor(() => {
       expect(result.current).toBe('offline');
     });
@@ -53,7 +54,7 @@ describe('useHealth', () => {
 
   it('does not poll while the page is hidden', async () => {
     getHealth.mockResolvedValue(healthy);
-    renderHook(() => useHealth());
+    renderHook(() => useHealth(), { wrapper: queryWrapper() });
     setVisibility('hidden');
 
     await act(async () => {
@@ -65,7 +66,7 @@ describe('useHealth', () => {
   it('stops polling and ignores late answers after unmount', async () => {
     const answer = deferred<HealthResponse>();
     getHealth.mockImplementation(() => answer.promise);
-    const { result, unmount } = renderHook(() => useHealth());
+    const { result, unmount } = renderHook(() => useHealth(), { wrapper: queryWrapper() });
 
     unmount();
     answer.resolve(healthy);
