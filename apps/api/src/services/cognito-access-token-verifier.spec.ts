@@ -52,6 +52,7 @@ describe('CognitoAccessTokenVerifier', () => {
     ['malformed', new JwtParseError('not a JWT')],
     ['other client', new CognitoJwtInvalidClientIdError('wrong client', 'a', 'b')],
     ['unknown key id', new KidNotFoundInJwksError('kid not found')],
+    ['issuer-less', new ParameterValidationError('issuer must be provided')],
   ])('maps a %s token to InvalidAccessTokenError', async (_label, error) => {
     const { verify, verifier } = stubCognitoVerifier();
     verify.mockRejectedValue(error);
@@ -62,7 +63,6 @@ describe('CognitoAccessTokenVerifier', () => {
     ['JWKS download failure', new FetchError('https://cognito/jwks', 'timeout')],
     ['JWKS missing from cache', new JwksNotAvailableInCacheError('not cached')],
     ['malformed JWKS', new JwksValidationError('bad JWKS')],
-    ['verifier misconfiguration', new ParameterValidationError('bad parameter')],
   ])('maps a %s to IdentityProviderUnavailableError, not to a 401', async (_label, error) => {
     const { verify, verifier } = stubCognitoVerifier();
     verify.mockRejectedValue(error);
@@ -76,7 +76,12 @@ describe('CognitoAccessTokenVerifier', () => {
     await expect(verifier.verify('token')).rejects.toBe(error);
   });
 
-  it('builds a real aws-jwt-verify verifier from the config', () => {
-    expect(() => new CognitoAccessTokenVerifier(TEST_ENV)).not.toThrow();
+  it('rejects forged tokens with the real aws-jwt-verify verifier, without contacting Cognito', async () => {
+    // Same token as the post-deploy e2e check: RS256 header, no issuer, fake signature.
+    const verifier = new CognitoAccessTokenVerifier(TEST_ENV);
+    await expect(
+      verifier.verify('eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.forged'),
+    ).rejects.toBeInstanceOf(InvalidAccessTokenError);
+    await expect(verifier.verify('not-a-jwt')).rejects.toBeInstanceOf(InvalidAccessTokenError);
   });
 });

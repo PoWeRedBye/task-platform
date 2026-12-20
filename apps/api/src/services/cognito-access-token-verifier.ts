@@ -1,13 +1,12 @@
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import {
+  FetchError,
+  JwkInvalidKtyError,
+  JwkInvalidUseError,
+  JwkValidationError,
+  JwksNotAvailableInCacheError,
+  JwksValidationError,
   JwtBaseError,
-  JwtInvalidClaimError,
-  JwtInvalidSignatureAlgorithmError,
-  JwtInvalidSignatureError,
-  JwtParseError,
-  JwtWithoutValidKidError,
-  KidNotFoundInJwksError,
-  WaitPeriodNotYetEndedJwkError,
 } from 'aws-jwt-verify/error';
 
 import {
@@ -19,18 +18,18 @@ import type { AuthenticatedUser } from '../interfaces/index.js';
 import { AccessTokenVerifier } from './access-token-verifier.js';
 
 /**
- * Errors that mean "this token is not acceptable" (→ 401). Every other aws-jwt-verify error is a
- * problem on our side or Cognito's (JWKS download or content, configuration) and must not be
- * reported to the user as a bad token.
+ * Failures to obtain or use Cognito's signing keys (→ 503): a problem on our side or Cognito's,
+ * never reported to users as a bad token. Every other aws-jwt-verify error is about the token
+ * itself (malformed, missing or wrong claims, bad signature, unknown key id) → 401. The
+ * verifier's own parameters come from config that is validated at startup.
  */
-const TOKEN_ERRORS = [
-  JwtParseError,
-  JwtInvalidSignatureError,
-  JwtInvalidSignatureAlgorithmError,
-  JwtInvalidClaimError,
-  JwtWithoutValidKidError,
-  KidNotFoundInJwksError,
-  WaitPeriodNotYetEndedJwkError,
+const KEY_SOURCE_ERRORS = [
+  FetchError,
+  JwksNotAvailableInCacheError,
+  JwksValidationError,
+  JwkValidationError,
+  JwkInvalidUseError,
+  JwkInvalidKtyError,
 ];
 
 /**
@@ -54,11 +53,10 @@ export class CognitoAccessTokenVerifier extends AccessTokenVerifier {
       const payload = await this.verifier.verify(token);
       return { id: payload.sub };
     } catch (error) {
-      if (TOKEN_ERRORS.some((type) => error instanceof type)) {
-        throw new InvalidAccessTokenError({ cause: error });
-      }
-      if (error instanceof JwtBaseError)
+      if (KEY_SOURCE_ERRORS.some((type) => error instanceof type)) {
         throw new IdentityProviderUnavailableError({ cause: error });
+      }
+      if (error instanceof JwtBaseError) throw new InvalidAccessTokenError({ cause: error });
       throw error;
     }
   }

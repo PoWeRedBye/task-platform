@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Task Platform: a small task manager. NestJS API on AWS Lambda (container image, Function URL),
-MongoDB Atlas M0 through Prisma, Next.js static frontend on Cloudflare Pages. Target cost: ~€0/month.
+MongoDB Atlas M0 through Prisma, Next.js static frontend on Cloudflare Pages.
 
 ## Stack (pinned, see package.json files)
 
@@ -45,7 +45,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - New code goes into the matching layer folder (export it from that folder's `index.ts`) and is registered in `app.module.ts`. Do not add feature modules unless the service grows a second domain.
 - Controllers: HTTP only. `TasksService`: business logic. Persistence only via the `TasksRepository` abstract class (also the DI token); `PrismaTasksRepository` is the only Prisma user besides `PrismaService`.
-- Auth: global `AuthGuard` (APP_GUARD) requires a Cognito access token on every route; mark public routes with `@Public()`, get the caller with `@CurrentUser()`. Token checks live behind the `AccessTokenVerifier` abstract class (tests use `FakeAccessTokenVerifier`, tokens `test.<userId>`). Only token problems are 401; JWKS/config/network failures of the verifier are 503 (`IdentityProviderUnavailableError`).
+- Auth: global `AuthGuard` (APP_GUARD) requires a Cognito access token on every route; mark public routes with `@Public()`, get the caller with `@CurrentUser()`. Token checks live behind the `AccessTokenVerifier` abstract class (tests use `FakeAccessTokenVerifier`, tokens `test.<userId>`). Failures to get or use Cognito's signing keys (JWKS download or content) are 503 (`IdentityProviderUnavailableError`); every other verifier error is about the token and is 401 (e.g. a token without `iss` raises `ParameterValidationError`).
 - Services take domain types (`interfaces/`), never HTTP DTOs.
 - Tasks are owner-scoped: every `TasksRepository` method takes `ownerId` and filters by it. Another user's task must behave exactly like a missing one (404), and `ownerId` is never returned.
 - Map DB connectivity failures to `DatabaseUnavailableError` (→ 503). Mongo outages arrive as P2010 "Server selection timeout", not P1001.
