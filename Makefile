@@ -71,6 +71,19 @@ api-types-check: ## Fail if the committed API types are out of date with the API
 	pnpm --filter @task-platform/api-types-generator generate
 	git diff --exit-code -- libs/api-types-generator/openapi libs/api-types-generator/src
 
+##@ GitHub repository (modifies remote settings)
+
+GITHUB_REPO ?= PoWeRedBye/task-platform
+
+.PHONY: github-protect
+github-protect: ## Apply main-branch ruleset, Actions and environment settings to GITHUB_REPO (needs owner login in gh)
+	@read -r -p "Apply access-control settings to github.com/$(GITHUB_REPO)? Type 'apply': " answer; [ "$$answer" = apply ]
+	infrastructure/github/apply.sh $(GITHUB_REPO)
+
+.PHONY: github-verify
+github-verify: ## Read-only report of GITHUB_REPO's protection settings
+	infrastructure/github/verify.sh $(GITHUB_REPO)
+
 ##@ Quality
 
 .PHONY: lint

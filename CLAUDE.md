@@ -36,6 +36,8 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - `make verify` — format check, lint, typecheck, tests + coverage, build, Terraform validate/test. Run before finishing any change.
 - Single package: `pnpm --filter @task-platform/api test`, `... lint`, `... typecheck`
 - `make docker-build` / `make docker-run` / `make lambda-invoke URL_PATH=/tasks` — Lambda image under RIE.
+- Git hooks (husky): pre-commit = lint-staged (Prettier + ESLint on staged files), pre-push = format check, lint, typecheck, tests. Do not bypass with `--no-verify`.
+- `make github-protect` / `make github-verify` — GitHub ruleset and settings (`infrastructure/github/`); applying changes remote settings: owner approval required.
 - `make terraform-validate` — offline (mocked provider) plan tests in `infrastructure/terraform/tests`.
 
 ## Architecture rules

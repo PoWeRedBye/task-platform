@@ -275,6 +275,25 @@ Security properties:
 - Actions are pinned to commit SHAs; default `GITHUB_TOKEN` permissions are empty; checkout does not persist credentials.
 - Images are tagged with the immutable commit SHA; ECR rejects tag overwrites.
 
+### Repository access control
+
+The repository is public. `make github-protect` (script: `infrastructure/github/apply.sh`, ruleset: `infrastructure/github/ruleset-main.json`) configures:
+
+| Who                      | Access                                                                                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner (repository admin) | Pushes to `main` directly, merges without a pull request, no self-approval needed: the admin role is on the ruleset bypass list ("always"). Manages settings, environments, secrets, deployments. |
+| Everyone else            | No write access, so no direct pushes. Contributes through forks and pull requests.                                                                                                                |
+
+Ruleset "Protect main" (default branch) for everyone except the owner:
+
+- Pull request required with **1 approval**; `CODEOWNERS` assigns every path to the owner, so the approval must come from the owner. A new push dismisses earlier approvals, and the last push must be approved by someone other than its author.
+- Required status check **`CI passed`** (an aggregate job that is green only if every CI gate succeeded), with the branch up to date.
+- No force pushes, no deletion of `main`.
+
+Also applied: workflows from forks wait for owner approval before running; the default `GITHUB_TOKEN` is read-only and cannot approve pull requests; the `production` environment accepts deployments from `main` only. `make github-verify` prints the effective settings.
+
+Local git hooks (husky, installed by `pnpm install`): `pre-commit` runs Prettier and ESLint on staged files (lint-staged); `pre-push` runs the format check, lint, typecheck and tests. They also apply to the owner's direct pushes, which bypass the server-side ruleset; `--no-verify` skips them deliberately.
+
 ### GitHub setup
 
 1. Create an environment named **`production`** (Settings → Environments). Optionally require reviewers and restrict it to `main`.

@@ -1,0 +1,6 @@
+# Same gates as the CI quality jobs that matter most before code leaves the machine.
+# Bypass deliberately with `git push --no-verify`.
+pnpm run format:check
+pnpm run lint
+pnpm run typecheck
+pnpm run test

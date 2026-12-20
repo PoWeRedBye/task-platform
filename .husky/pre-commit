@@ -1,0 +1,2 @@
+# Format and lint only the staged files (fast). Bypass deliberately with `git commit --no-verify`.
+pnpm exec lint-staged

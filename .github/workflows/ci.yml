@@ -202,10 +202,28 @@ jobs:
       - if: failure()
         run: docker logs api || true
 
-  deploy:
-    name: Deploy API to Lambda
+  # Single required status check for the main-branch ruleset: green only if every gate passed.
+  ci-passed:
+    name: CI passed
+    if: always()
     needs:
       [format, lint, typecheck, test, build, api-types, audit, workflow-lint, terraform, docker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Fail unless every required job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
+
+  deploy:
+    name: Deploy API to Lambda
+    needs: [ci-passed]
     # Only trusted code on main deploys. Pull requests (including forks) never reach
     # this job, and the IAM trust policy only accepts the "production" environment.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
