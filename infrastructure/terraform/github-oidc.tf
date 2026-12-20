@@ -63,6 +63,15 @@ data "aws_iam_policy_document" "github_deploy" {
     resources = [aws_ecr_repository.api.arn]
   }
 
+  # After a rollback the deploy job deletes the image of the failed commit, so the lifecycle
+  # policy (keep the newest N) only ever counts images that were live and never expires the
+  # image Lambda currently runs.
+  statement {
+    sid       = "EcrDeleteFailedImage"
+    actions   = ["ecr:BatchDeleteImage"]
+    resources = [aws_ecr_repository.api.arn]
+  }
+
   statement {
     sid = "LambdaDeploy"
     actions = [

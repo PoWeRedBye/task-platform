@@ -330,3 +330,10 @@ jobs:
           echo "::warning::Rolling back to $PREVIOUS_IMAGE_URI"
           aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$PREVIOUS_IMAGE_URI" > /dev/null
           aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
+          # Delete the failed image so the ECR lifecycle policy (keep the newest N) never expires
+          # the live one. Compared by tag: a re-run of the live commit must keep its image.
+          if [ "${PREVIOUS_IMAGE_URI##*:}" != "$IMAGE_TAG" ]; then
+            aws ecr batch-delete-image --repository-name "$ECR_REPOSITORY" \
+              --image-ids imageTag="$IMAGE_TAG" --query 'length(imageIds)' --output text \
+              | xargs -I{} echo "deleted {} image(s) tagged $IMAGE_TAG"
+          fi

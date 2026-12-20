@@ -129,7 +129,7 @@ variable "create_github_oidc_provider" {
 }
 
 variable "budget_alert_email" {
-  description = "Email for AWS Budgets alerts at $1/$5/$10. Empty disables the budget. Budgets notify; they do not cap spend."
+  description = "Email for the AWS Budget ($1/$5/$10, usage before credits) and the CloudWatch alarms (invocation spike, function errors). Empty disables all of them. They notify; they do not cap spend."
   type        = string
   default     = ""
 }
@@ -179,4 +179,10 @@ variable "google_client_secret" {
     condition     = var.google_client_id == "" || var.google_client_secret != ""
     error_message = "google_client_secret is required when google_client_id is set."
   }
+}
+
+variable "alarm_invocations_per_hour" {
+  description = "Lambda invocations per hour above which the flood alarm emails (normal use is far below this)."
+  type        = number
+  default     = 5000
 }

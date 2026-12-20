@@ -28,6 +28,7 @@ variables {
   ecr_images_to_keep          = 3
   ecr_force_delete            = true
   budget_alert_email          = ""
+  alarm_invocations_per_hour  = 5000
   create_github_oidc_provider = true
   github_oidc_subject_prefix  = null
   cognito_domain_prefix       = null
@@ -81,6 +82,10 @@ run "defaults_are_low_cost_and_locked_down" {
     error_message = "CORS must only allow the configured frontend origin."
   }
   assert {
+    condition     = length(aws_sns_topic.alarms) == 0 && length(aws_cloudwatch_metric_alarm.invocations_spike) == 0
+    error_message = "No alarms without an alert email."
+  }
+  assert {
     condition     = length(aws_budgets_budget.monthly) == 0
     error_message = "Budget is only created when an alert email is given."
   }
@@ -103,6 +108,18 @@ run "optional_resources_can_be_toggled" {
   assert {
     condition     = length(aws_budgets_budget.monthly) == 1
     error_message = "Budget should be created when an email is set."
+  }
+  assert {
+    condition     = one(aws_budgets_budget.monthly[0].cost_types).include_credit == false
+    error_message = "The budget must count usage before credits, or the free plan hides all spending."
+  }
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.invocations_spike) == 1 && length(aws_cloudwatch_metric_alarm.function_errors) == 1
+    error_message = "Both alarms should be created when an email is set."
+  }
+  assert {
+    condition     = aws_sns_topic_subscription.alarms_email[0].endpoint == "alerts@example.com" && aws_cloudwatch_metric_alarm.invocations_spike[0].threshold == 5000
+    error_message = "Alarms email the alert address; the flood threshold defaults to 5000 per hour."
   }
   assert {
     condition     = length(aws_iam_openid_connect_provider.github) == 0

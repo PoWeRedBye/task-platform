@@ -24,7 +24,7 @@ apps/web        Next.js static UI: components/ (one component per file), hooks/,
 libs/api-types-generator  generated OpenAPI JSON + types (+ TASK_TITLE_MAX_LENGTH read from it). Never edit generated files.
 libs/tsconfig            tsconfig presets (base, backend, library, next); apps `extends` them
 libs/eslint-config       ESLint base/next-js + Prettier config (import sorting); each package has a thin eslint.config.js
-infrastructure/terraform  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, optional budget
+infrastructure/terraform  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, optional budget + email alarms
 .github/workflows/ci.yml  verify → terraform → docker → deploy (main only)
 ```
 

@@ -8,6 +8,12 @@ resource "aws_budgets_budget" "monthly" {
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
 
+  # Count usage before credits: on the credit-based free plan, net cost stays $0 until the credits
+  # run out, so a budget on net cost would only warn when real money is already being spent.
+  cost_types {
+    include_credit = false
+  }
+
   dynamic "notification" {
     for_each = [1, 5, 10]
     content {
