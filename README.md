@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/PoWeRedBye/task-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/PoWeRedBye/task-platform/actions/workflows/ci.yml)
 
+**Live:** web https://task-platform.pages.dev · API https://n54sc5q3hu7id33lwn74g4chvq0lffmr.lambda-url.eu-north-1.on.aws/health
+
 A small, production-oriented task manager: list tasks and create new ones.
 
 - **API:** NestJS 12 on AWS Lambda (container image, Lambda Function URL), MongoDB Atlas M0 through Prisma.
@@ -322,13 +324,17 @@ Deployment is off until the repository variable **`DEPLOY_ENABLED`** is `true` (
 
 **Frontend: Cloudflare Pages** (Git integration, no workflow needed):
 
-| Setting                | Value                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Framework preset       | None                                                                                                                         |
-| Build command          | `npm i -g corepack@latest && corepack enable && pnpm install --frozen-lockfile && pnpm --filter @task-platform/web... build` |
-| Build output directory | `apps/web/out`                                                                                                               |
-| Root directory         | `/` (repository root)                                                                                                        |
-| Environment variables  | `NEXT_PUBLIC_API_URL` = Function URL without trailing slash; `NODE_VERSION` = `26`                                           |
+| Setting                | Value                                                                                                                      |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Framework preset       | None                                                                                                                       |
+| Build command          | `pnpm --filter @task-platform/web... build` (Pages runs `pnpm install` itself first, detecting pnpm from `packageManager`) |
+| Build output directory | `apps/web/out`                                                                                                             |
+| Root directory         | `/` (repository root)                                                                                                      |
+| Environment variables  | `NEXT_PUBLIC_API_URL` = Function URL without trailing slash; `NODE_VERSION` = `26`                                         |
+
+Preview branches: **None** (Settings → Builds → Branch control). Previews could not reach the API anyway (CORS) and would only spend the 500 free builds a month.
+
+**Security headers.** `pnpm --filter @task-platform/web build` ends with `scripts/write-headers.mjs`, which writes `out/_headers` for Cloudflare Pages: a Content-Security-Policy whose `connect-src` allows only the API origin taken from `NEXT_PUBLIC_API_URL`, `frame-ancestors 'none'` / `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and a one-year immutable cache for `/_next/static/*`. `script-src` keeps `'unsafe-inline'` because the Next.js static export bootstraps with inline scripts and a static host cannot issue nonces; no third-party script source is allowed.
 
 Then add the Pages URL (for example `https://task-platform.pages.dev`, plus any custom domain) to `cors_allowed_origins` and apply. Preview deployments use different origins (`<hash>.task-platform.pages.dev`), so they are blocked by CORS unless you add them explicitly. That is deliberate: Function URL CORS does not support wildcard subdomains.
 

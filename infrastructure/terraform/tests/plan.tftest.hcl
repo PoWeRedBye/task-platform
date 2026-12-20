@@ -18,11 +18,22 @@ mock_provider "aws" {
   }
 }
 
+# `terraform test` also reads a local terraform.tfvars, so every variable that file may set is
+# pinned here (to its default where the value matters) to keep the tests hermetic.
 variables {
-  image_tag            = "0123456789abcdef0123456789abcdef01234567"
-  database_url         = "mongodb+srv://user:pass@cluster0.example.mongodb.net/tasks"
-  cors_allowed_origins = ["https://task-platform.pages.dev"]
-  github_repository    = "example-org/task-platform"
+  aws_region                  = "eu-north-1"
+  project_name                = "task-platform"
+  environment                 = "prod"
+  lambda_reserved_concurrency = null
+  ecr_images_to_keep          = 3
+  ecr_force_delete            = true
+  budget_alert_email          = ""
+  create_github_oidc_provider = true
+  github_oidc_subject_prefix  = null
+  image_tag                   = "0123456789abcdef0123456789abcdef01234567"
+  database_url                = "mongodb+srv://user:pass@cluster0.example.mongodb.net/tasks"
+  cors_allowed_origins        = ["https://task-platform.pages.dev"]
+  github_repository           = "example-org/task-platform"
 }
 
 run "defaults_are_low_cost_and_locked_down" {
