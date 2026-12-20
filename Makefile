@@ -153,6 +153,9 @@ terraform-validate: ## Check formatting, validate, and run offline plan tests (n
 	terraform -chdir=$(TF_DIR) init -backend=false -input=false -lockfile=readonly >/dev/null
 	terraform -chdir=$(TF_DIR) validate
 	terraform -chdir=$(TF_DIR) test
+	terraform -chdir=infrastructure/bootstrap fmt -check
+	terraform -chdir=infrastructure/bootstrap init -backend=false -input=false -lockfile=readonly >/dev/null
+	terraform -chdir=infrastructure/bootstrap validate
 
 .PHONY: terraform-plan
 terraform-plan: ## Plan against the real account (needs aws-login, terraform.tfvars, TF_VAR_database_url)

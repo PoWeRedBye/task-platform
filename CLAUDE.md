@@ -25,6 +25,8 @@ libs/api-types-generator  generated OpenAPI JSON + types (+ TASK_TITLE_MAX_LENGT
 libs/tsconfig            tsconfig presets (base, backend, library, next); apps `extends` them
 libs/eslint-config       ESLint base/next-js + Prettier config (import sorting); each package has a thin eslint.config.js
 infrastructure/terraform  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, optional budget + email alarms
+                          (state in S3: bucket task-platform-tfstate-<account>, key task-platform/prod.tfstate)
+infrastructure/bootstrap  the S3 state bucket itself (its own state is in the same bucket, key bootstrap.tfstate)
 .github/workflows/ci.yml  verify → terraform → docker → deploy (main only)
 ```
 
@@ -86,7 +88,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - Never run `terraform apply`/`destroy`, `make terraform-apply`, `make deploy`, push images, push git, or create cloud resources without the user's explicit OK.
 - `terraform plan`, `validate`, `test`, Docker builds and local containers are fine.
-- Secrets: `DATABASE_URL` only via env / `TF_VAR_database_url`. Never commit `.env`, `*.tfvars`, `*.tfstate`.
+- Secrets: `DATABASE_URL` only via env / `TF_VAR_database_url`. Never commit `.env`, `*.tfvars`, `*.tfstate`. Terraform state is remote (S3, locked): there is no local state file; offline checks use `init -backend=false`. Never `terraform state rm/push` or `force-unlock` without the user's OK.
 - Cost: no NAT Gateway, API Gateway, ALB, EC2/RDS, provisioned concurrency, KMS CMKs or paid monitoring. Explain cost before adding any AWS resource. Keep arm64, 7-day log retention, ECR lifecycle (3 images), region eu-north-1 (account home Region).
 - Terraform ignores `image_uri` drift on purpose (CI deploys images). Image tags are commit SHAs; ECR tags are immutable.
 - Lambda container images must be pushed with `--provenance=false --sbom=false`.

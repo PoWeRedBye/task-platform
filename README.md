@@ -241,18 +241,25 @@ make docker-stop
 
 All AWS resources are in `infrastructure/terraform` (region `eu-north-1`, the home Region of the AWS account; see [Assumptions](#assumptions-and-limitations)):
 
-| Resource                           | Notes                                                                                                                                                                                                                                                                                                          |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ECR repository                     | Immutable tags, scan on push (basic), AES256, lifecycle: keep 3 images (current + rollback), expire untagged after 1 day. Repository policy lets only this function pull. `force_delete` so `terraform destroy` removes it with its images                                                                     |
-| Lambda function                    | Image, **arm64**, 1024 MB, 10 s timeout. No reserved concurrency by default (new accounts have a quota of 10, see below); set `lambda_reserved_concurrency` after a quota increase. `image_uri` changes are ignored because CI owns deployments                                                                |
-| Lambda Function URL                | `NONE` auth (public browser API), CORS limited to `cors_allowed_origins`, GET/POST only. Both public invoke permissions are declared explicitly                                                                                                                                                                |
-| CloudWatch log group               | `/aws/lambda/<name>`, 7-day retention, created before the function so Lambda never creates an unmanaged, never-expiring group                                                                                                                                                                                  |
-| Lambda execution role              | May only write to its own log group                                                                                                                                                                                                                                                                            |
-| GitHub OIDC provider + deploy role | Trust is limited to one exact `sub`: `<prefix>:environment:production`, where the prefix is GitHub's immutable `repo:<owner>@<owner_id>/<repo>@<repo_id>` (variable `github_oidc_subject_prefix`; legacy `repo:<owner>/<name>` when unset). The role may only push to this repository and update this function |
-| AWS Budget (optional)              | Alerts at $1, $5, $10 actual and $5 forecasted, counted before credits (on the free plan net cost stays $0 until the credits run out), when `budget_alert_email` is set                                                                                                                                        |
-| CloudWatch alarms (optional)       | Email through SNS on more than `alarm_invocations_per_hour` (1000; real use is under 100 per hour) invocations in an hour (request flood) and on any function error (crash, timeout, out of memory). Same email; the subscription is confirmed once from the AWS message                                       |
+| Resource                                     | Notes                                                                                                                                                                                                                                                                                                          |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ECR repository                               | Immutable tags, scan on push (basic), AES256, lifecycle: keep 3 images (current + rollback), expire untagged after 1 day. Repository policy lets only this function pull. `force_delete` so `terraform destroy` removes it with its images                                                                     |
+| Lambda function                              | Image, **arm64**, 1024 MB, 10 s timeout. No reserved concurrency by default (new accounts have a quota of 10, see below); set `lambda_reserved_concurrency` after a quota increase. `image_uri` changes are ignored because CI owns deployments                                                                |
+| Lambda Function URL                          | `NONE` auth (public browser API), CORS limited to `cors_allowed_origins`, GET/POST only. Both public invoke permissions are declared explicitly                                                                                                                                                                |
+| CloudWatch log group                         | `/aws/lambda/<name>`, 7-day retention, created before the function so Lambda never creates an unmanaged, never-expiring group                                                                                                                                                                                  |
+| Lambda execution role                        | May only write to its own log group                                                                                                                                                                                                                                                                            |
+| GitHub OIDC provider + deploy role           | Trust is limited to one exact `sub`: `<prefix>:environment:production`, where the prefix is GitHub's immutable `repo:<owner>@<owner_id>/<repo>@<repo_id>` (variable `github_oidc_subject_prefix`; legacy `repo:<owner>/<name>` when unset). The role may only push to this repository and update this function |
+| AWS Budget (optional)                        | Alerts at $1, $5, $10 actual and $5 forecasted, counted before credits (on the free plan net cost stays $0 until the credits run out), when `budget_alert_email` is set                                                                                                                                        |
+| CloudWatch alarms (optional)                 | Email through SNS on more than `alarm_invocations_per_hour` (1000; real use is under 100 per hour) invocations in an hour (request flood) and on any function error (crash, timeout, out of memory). Same email; the subscription is confirmed once from the AWS message                                       |
+| S3 state bucket (`infrastructure/bootstrap`) | Terraform state of both configs: versioned, SSE-S3, private, TLS only, S3-native locking, `prevent_destroy`. Created once, separately from the stack it serves                                                                                                                                                 |
 
-State is **local** (`terraform.tfstate`, gitignored). It contains `DATABASE_URL` in plain text, so keep it on an encrypted disk. Move to an encrypted S3 backend before several people or pipelines run `apply`.
+**State** lives in S3, not on a laptop: bucket `task-platform-tfstate-<account id>`, key `task-platform/prod.tfstate`. The bucket comes from a separate small config, `infrastructure/bootstrap` (its own state is in the same bucket, key `bootstrap.tfstate`):
+
+- versioning: every apply keeps the previous state; noncurrent versions expire after 90 days, the 10 newest are always kept;
+- SSE-S3 encryption (free, no KMS key), all public access blocked, ACLs disabled, a bucket policy that denies requests without TLS, `prevent_destroy`;
+- locking with S3's own lock file (`use_lockfile`, Terraform ≥ 1.10), so no DynamoDB table.
+
+The state contains `DATABASE_URL`, so access to the bucket is the same as access to the secret: only the AWS account's administrators. `make terraform-validate` and CI run `init -backend=false` and never read it. To roll back a bad apply, restore the previous object version of `task-platform/prod.tfstate` in the S3 console.
 
 ### Configure, validate, plan
 
@@ -269,13 +276,16 @@ make terraform-plan       # real plan, saved to plan.tfplan, read-only
 
 ### Required AWS permissions (for the human running Terraform)
 
-Create/update/read on: ECR (repository, lifecycle and repository policy), Lambda (function, function URL, permissions, concurrency), IAM (roles, inline policies, `iam:PassRole` for the execution role, OIDC provider), CloudWatch Logs (log group, retention), Budgets (optional), and `sts:GetCallerIdentity`. An administrator-equivalent SSO permission set for this account works. A scoped policy should cover exactly those services.
+Create/update/read on: ECR (repository, lifecycle and repository policy), Lambda (function, function URL, permissions, concurrency), IAM (roles, inline policies, `iam:PassRole` for the execution role, OIDC provider), CloudWatch Logs (log group, retention), Budgets, CloudWatch alarms and SNS (optional), S3 (the state bucket and its objects), and `sts:GetCallerIdentity`. An administrator-equivalent SSO permission set for this account works. A scoped policy should cover exactly those services.
 
 ### First deployment (bootstrap order)
 
-The function cannot be created before its image exists, so the first apply is done in two steps:
+The state bucket comes first, created with local state that is then moved into the bucket itself. The function cannot be created before its image exists, so the stack itself is applied in two steps:
 
 ```bash
+# 0. State bucket: comment out its backend block, apply, restore the block, then
+#    terraform -chdir=infrastructure/bootstrap init -migrate-state
+terraform -chdir=infrastructure/bootstrap init && terraform -chdir=infrastructure/bootstrap apply
 # 1. ECR only
 terraform -chdir=infrastructure/terraform apply -target=aws_ecr_repository.api -target=aws_ecr_lifecycle_policy.api
 # 2. Push the first image tagged with the current commit
@@ -400,6 +410,7 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 | CloudWatch Logs         | GB ingested + stored  | ~$0      | 5 GB/month free (ingestion, storage, Insights scans). One short line per request and 7-day retention                                                                                         |
 | AWS Budgets             | —                     | $0       | Monitoring and notifications are free                                                                                                                                                        |
 | CloudWatch alarms + SNS | alarms, emails        | $0       | 10 standard alarms and 1,000 SNS email notifications per month are free; two alarms are used                                                                                                 |
+| S3 (Terraform state)    | GB-month + requests   | ~$0      | eu-north-1: $0.023/GB-month, $0.005 per 1,000 PUT, $0.004 per 10,000 GET (AWS Pricing API). ~15 MB with versions and a few hundred requests a month: under $0.01                             |
 | Cognito                 | monthly active users  | $0       | Essentials tier: 10,000 MAU free per month, not limited to 12 months (Google sign-in included). Verification emails use Cognito's built-in sender: free, 50 emails/day                       |
 | MongoDB Atlas M0        | —                     | $0       | 512 MB storage, shared resources, limited connections and throughput, no backups/SLA                                                                                                         |
 | Cloudflare Pages        | builds                | $0       | Free plan limits apply (builds per month, files per site)                                                                                                                                    |
@@ -427,8 +438,7 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 - Google sign-in is optional: it needs a Google OAuth client (`google_client_id` / `TF_VAR_google_client_secret`, redirect URI = `terraform output google_redirect_uri`) and `NEXT_PUBLIC_COGNITO_GOOGLE_ENABLED=true`.
 - **No rate limiting.** Function URLs have no throttling or WAF; only the concurrency quota limits parallelism. Adding AWS WAF needs CloudFront or API Gateway in front (paid).
 - **MongoDB network access:** Atlas M0 does not support private endpoints or VPC peering, and Lambda outside a VPC has no fixed egress IP. A fixed IP would need a VPC + NAT Gateway (about $30+/month), more than the rest of the stack together. So the realistic option is an Atlas IP access list entry of **`0.0.0.0/0`**. That means the database is reachable from the internet and protected only by credentials and TLS. Mitigations: a long random password, a database user with `readWrite` on this database only, TLS (default with `mongodb+srv`), and regular credential rotation. This is a deliberate, documented trade-off, not a solved problem. Moving to Atlas M10+ with PrivateLink, or adding a NAT Gateway, removes it at a monthly cost.
-- `DATABASE_URL` is a Lambda environment variable (encrypted at rest with an AWS-managed key, visible to anyone with `lambda:GetFunctionConfiguration`) and is stored in plain text in the local Terraform state. Upgrade path: an SSM Parameter Store SecureString read at cold start.
-- Terraform state is local and unlocked.
+- `DATABASE_URL` is a Lambda environment variable (encrypted at rest with an AWS-managed key, visible to anyone with `lambda:GetFunctionConfiguration`) and is stored in the Terraform state (encrypted, private S3 bucket). Upgrade path: an SSM Parameter Store SecureString read at cold start.
 - The health endpoint is a liveness check. It does not verify database connectivity, to keep it cheap and independent of Atlas.
 - Cloudflare Pages preview deployments are not allowed by CORS (see Deployment).
 - The deploy job rebuilds the image instead of promoting the exact image built in the `docker` job. Builds are reproducible (pinned base image digests, frozen lockfile), but not byte-identical.
@@ -450,7 +460,7 @@ The bottleneck at roughly 10× load is the database, not Lambda:
 3. **Lambda:** raise reserved concurrency (request a quota increase on new accounts). If cold starts matter for latency, use a smaller image or more memory. Use provisioned concurrency only with a real latency SLO (it has a recurring cost).
 4. **Abuse/cost:** with real traffic, add authentication, then put CloudFront + WAF rate-based rules in front of the function URL (moderate cost).
 5. **Frontend:** already on a CDN; no change needed.
-6. **Operations:** move Terraform state to S3 with locking, add a staging environment, and extend the email alarms (`Throttles`, 5xx rate, latency).
+6. **Operations:** add a staging environment once there is a real production, and extend the email alarms (`Throttles`, 5xx rate, latency).
 
 ---
 

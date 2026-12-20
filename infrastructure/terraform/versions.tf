@@ -8,10 +8,16 @@ terraform {
     }
   }
 
-  # Local state by design for this project (single operator, no shared runs).
-  # The state contains the DATABASE_URL secret in plain text: keep it out of Git
-  # (see .gitignore) and on an encrypted disk. Migrate to an S3 backend with
-  # encryption and locking before more than one person or pipeline runs apply.
+  # State lives in the S3 bucket from infrastructure/bootstrap: versioned, encrypted (SSE-S3),
+  # private, TLS only, locked with S3's own lock file. It contains the DATABASE_URL secret.
+  # Offline checks (make terraform-validate, CI) run `init -backend=false` and never touch it.
+  backend "s3" {
+    bucket       = "task-platform-tfstate-616407364236"
+    key          = "task-platform/prod.tfstate"
+    region       = "eu-north-1"
+    encrypt      = true
+    use_lockfile = true
+  }
 }
 
 provider "aws" {

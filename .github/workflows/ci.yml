@@ -189,6 +189,13 @@ jobs:
       - run: terraform validate
       # Offline plan assertions against a mocked AWS provider: no credentials needed.
       - run: terraform test
+      # The state bucket config (infrastructure/bootstrap): format and validate only.
+      - name: Validate the state bucket config
+        working-directory: infrastructure/bootstrap
+        run: |
+          terraform fmt -check
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
 
   docker:
     name: Build Lambda image

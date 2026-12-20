@@ -17,7 +17,7 @@ apps/api/src/generated/
 *.pem
 
 # Terraform
-infrastructure/terraform/.terraform/
+infrastructure/*/.terraform/
 *.tfstate
 *.tfstate.*
 *.tfvars
