@@ -6,6 +6,9 @@ environment          = "prod"
 image_tag            = "replace-with-commit-sha"
 cors_allowed_origins = ["https://task-platform.pages.dev"]
 github_repository    = "your-org/task-platform"
+# Immutable OIDC subject of the repository (gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix).
+# Leave unset for the legacy repo:<owner>/<name> format.
+# github_oidc_subject_prefix = "repo:your-org@12345/task-platform@67890"
 
 # Leave null while the account concurrency quota is 10 (new accounts). After a quota
 # increase, set e.g. 5 to cap concurrency.

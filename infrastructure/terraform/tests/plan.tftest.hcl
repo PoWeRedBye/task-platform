@@ -125,3 +125,35 @@ run "rejects_non_mongodb_url" {
   }
   expect_failures = [var.database_url]
 }
+
+run "oidc_subject_defaults_to_legacy_format" {
+  command = plan
+
+  assert {
+    condition     = local.github_oidc_subject_prefix == "repo:example-org/task-platform"
+    error_message = "Without an override the trust policy uses repo:<owner>/<name>."
+  }
+}
+
+run "oidc_subject_accepts_immutable_format" {
+  command = plan
+
+  variables {
+    github_oidc_subject_prefix = "repo:example-org@123/task-platform@456"
+  }
+
+  assert {
+    condition     = local.github_oidc_subject_prefix == "repo:example-org@123/task-platform@456"
+    error_message = "The immutable GitHub subject format is used when set."
+  }
+}
+
+run "oidc_subject_rejects_wildcards" {
+  command = plan
+
+  variables {
+    github_oidc_subject_prefix = "repo:example-org/*"
+  }
+
+  expect_failures = [var.github_oidc_subject_prefix]
+}

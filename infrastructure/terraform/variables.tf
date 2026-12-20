@@ -99,6 +99,23 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_subject_prefix" {
+  description = <<-EOT
+    Repository part of the GitHub OIDC `sub` claim. GitHub repositories created since 2026 use the
+    immutable format `repo:<owner>@<owner_id>/<repo>@<repo_id>` (it survives renames and cannot be
+    claimed by a re-created repository with the same name). Read it with
+    `gh api repos/<owner>/<repo>/actions/oidc/customization/sub --jq .sub_claim_prefix`.
+    null = legacy format `repo:<github_repository>`.
+  EOT
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_oidc_subject_prefix == null || can(regex("^repo:[^*?]+$", var.github_oidc_subject_prefix))
+    error_message = "github_oidc_subject_prefix must start with repo: and contain no wildcards."
+  }
+}
+
 variable "github_deploy_environment" {
   description = "GitHub Actions environment the deploy job runs in. Only jobs in this environment can assume the deploy role."
   type        = string

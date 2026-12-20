@@ -4,8 +4,9 @@
 # update this one function.
 
 locals {
-  github_oidc_url          = "token.actions.githubusercontent.com"
-  github_oidc_provider_arn = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:oidc-provider/${local.github_oidc_url}"
+  github_oidc_url            = "token.actions.githubusercontent.com"
+  github_oidc_subject_prefix = coalesce(var.github_oidc_subject_prefix, "repo:${var.github_repository}")
+  github_oidc_provider_arn   = var.create_github_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:oidc-provider/${local.github_oidc_url}"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
@@ -30,7 +31,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "${local.github_oidc_url}:sub"
-      values   = ["repo:${var.github_repository}:environment:${var.github_deploy_environment}"]
+      values   = ["${local.github_oidc_subject_prefix}:environment:${var.github_deploy_environment}"]
     }
   }
 }
