@@ -119,6 +119,42 @@ resource "aws_iam_role_policy" "lambda_logs" {
 }
 
 # ---------------------------------------------------------------------------
+# Database connection string: SSM Parameter Store SecureString (standard tier and the AWS managed
+# key aws/ssm, both free). value_wo is write-only, so the secret is in neither the state nor the
+# Lambda configuration. To change it: TF_VAR_database_url=... and database_url_version + 1.
+# ---------------------------------------------------------------------------
+resource "aws_ssm_parameter" "database_url" {
+  name             = "/${var.project_name}/${var.environment}/database-url"
+  description      = "MongoDB Atlas connection string of the API"
+  type             = "SecureString"
+  tier             = "Standard"
+  value_wo         = var.database_url
+  value_wo_version = var.database_url_version
+
+  lifecycle {
+    precondition {
+      condition     = var.database_url != null || var.database_url_version == 1
+      error_message = "Set TF_VAR_database_url when changing database_url_version."
+    }
+  }
+}
+
+# Decrypting with the AWS managed key aws/ssm needs no KMS statement: its key policy allows any
+# principal of the account that may call SSM.
+data "aws_iam_policy_document" "lambda_database_url" {
+  statement {
+    actions   = ["ssm:GetParameter"]
+    resources = [aws_ssm_parameter.database_url.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "lambda_database_url" {
+  name   = "read-database-url"
+  role   = aws_iam_role.lambda.id
+  policy = data.aws_iam_policy_document.lambda_database_url.json
+}
+
+# ---------------------------------------------------------------------------
 # Lambda function + Function URL
 # ---------------------------------------------------------------------------
 resource "aws_lambda_function" "api" {
@@ -134,12 +170,13 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      NODE_ENV             = "production"
-      LOG_LEVEL            = "info"
-      DATABASE_URL         = var.database_url
-      TASKS_LIST_LIMIT     = "1000"
-      COGNITO_USER_POOL_ID = aws_cognito_user_pool.users.id
-      COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
+      NODE_ENV  = "production"
+      LOG_LEVEL = "info"
+      # Only the name: the app reads the SecureString at cold start (apps/api/src/database).
+      DATABASE_URL_PARAMETER = aws_ssm_parameter.database_url.name
+      TASKS_LIST_LIMIT       = "1000"
+      COGNITO_USER_POOL_ID   = aws_cognito_user_pool.users.id
+      COGNITO_CLIENT_ID      = aws_cognito_user_pool_client.web.id
     }
   }
 
@@ -150,6 +187,7 @@ resource "aws_lambda_function" "api" {
 
   depends_on = [
     aws_iam_role_policy.lambda_logs,
+    aws_iam_role_policy.lambda_database_url,
     aws_ecr_repository_policy.api,
   ]
 

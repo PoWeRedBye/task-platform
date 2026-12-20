@@ -46,6 +46,19 @@ run "defaults_are_low_cost_and_locked_down" {
   command = plan
 
   assert {
+    condition     = !contains(keys(aws_lambda_function.api.environment[0].variables), "DATABASE_URL")
+    error_message = "The connection string must not be in the Lambda configuration."
+  }
+  assert {
+    condition     = aws_lambda_function.api.environment[0].variables.DATABASE_URL_PARAMETER == "/task-platform/prod/database-url"
+    error_message = "The function gets only the name of the SSM parameter."
+  }
+  assert {
+    condition     = aws_ssm_parameter.database_url.type == "SecureString" && aws_ssm_parameter.database_url.tier == "Standard"
+    error_message = "The connection string is a standard-tier (free) SecureString."
+  }
+
+  assert {
     condition     = aws_lambda_function.api.architectures == tolist(["arm64"])
     error_message = "Lambda must run on arm64 (cheaper)."
   }
@@ -149,6 +162,15 @@ run "rejects_wildcard_cors_origin" {
     cors_allowed_origins = ["*"]
   }
   expect_failures = [var.cors_allowed_origins]
+}
+
+run "rejects_a_new_version_without_a_value" {
+  command = plan
+  variables {
+    database_url         = null
+    database_url_version = 2
+  }
+  expect_failures = [aws_ssm_parameter.database_url]
 }
 
 run "rejects_non_mongodb_url" {

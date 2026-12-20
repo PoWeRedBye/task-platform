@@ -64,6 +64,7 @@ describe('Lambda handler (Function URL events)', () => {
   afterEach(() => {
     process.env.DATABASE_URL = originalUrl;
     delete process.env.AWS_LAMBDA_FUNCTION_NAME;
+    delete process.env.DATABASE_URL_PARAMETER;
     process.env.LOG_LEVEL = originalLogLevel;
     stdout.mockRestore();
   });
@@ -75,6 +76,24 @@ describe('Lambda handler (Function URL events)', () => {
       status: 'ok',
       uptime: expect.any(Number) as unknown,
     });
+  });
+
+  it('reads the connection string from SSM once per execution environment', async () => {
+    const connectionString = String(originalUrl);
+    delete process.env.DATABASE_URL;
+    process.env.DATABASE_URL_PARAMETER = '/task-platform/prod/database-url';
+    handler = await coldStart();
+    // Same module registry as the fresh handler, so the spy sits on the class it uses.
+    const { SSMClient } = await import('@aws-sdk/client-ssm');
+    const send = jest
+      .spyOn(SSMClient.prototype, 'send')
+      .mockResolvedValue({ Parameter: { Value: connectionString } } as never);
+
+    expect((await invoke(functionUrlEvent('GET', '/health'))).statusCode).toBe(200);
+    expect((await invoke(functionUrlEvent('GET', '/health'))).statusCode).toBe(200);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(process.env.DATABASE_URL).toBe(connectionString);
   });
 
   it('uses the Lambda request id as x-request-id', async () => {

@@ -4,6 +4,7 @@ import 'reflect-metadata';
 
 import { runWithRequestContext } from './common/context/index.js';
 import { createApp } from './create-app.js';
+import { resolveDatabaseUrl } from './database/index.js';
 
 type FunctionUrlHandler = (
   event: LambdaFunctionURLEvent,
@@ -13,6 +14,7 @@ type FunctionUrlHandler = (
 let server: Promise<Handler> | undefined;
 
 async function bootstrap(): Promise<Handler> {
+  await resolveDatabaseUrl();
   const { app } = await createApp();
   await app.init();
   return serverlessExpress({ app: app.getHttpAdapter().getInstance() });

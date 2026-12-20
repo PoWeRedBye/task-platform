@@ -88,7 +88,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - Never run `terraform apply`/`destroy`, `make terraform-apply`, `make deploy`, push images, push git, or create cloud resources without the user's explicit OK.
 - `terraform plan`, `validate`, `test`, Docker builds and local containers are fine.
-- Secrets: `DATABASE_URL` only via env / `TF_VAR_database_url`. Never commit `.env`, `*.tfvars`, `*.tfstate`. Terraform state is remote (S3, locked): there is no local state file; offline checks use `init -backend=false`. Never `terraform state rm/push` or `force-unlock` without the user's OK.
+- Secrets: in AWS the connection string is the SSM SecureString `/task-platform/prod/database-url` (Terraform `value_wo` from the ephemeral `TF_VAR_database_url` + `database_url_version`; never in state, plan or Lambda env), read by `resolveDatabaseUrl()` at cold start; locally `DATABASE_URL` in `apps/api/.env` wins. Never commit `.env`, `*.tfvars`, `*.tfstate`. Terraform state is remote (S3, locked): there is no local state file; offline checks use `init -backend=false`. Never `terraform state rm/push` or `force-unlock` without the user's OK.
 - Cost: no NAT Gateway, API Gateway, ALB, EC2/RDS, provisioned concurrency, KMS CMKs or paid monitoring. Explain cost before adding any AWS resource. Keep arm64, 7-day log retention, ECR lifecycle (3 images), region eu-north-1 (account home Region).
 - Terraform ignores `image_uri` drift on purpose (CI deploys images). Image tags are commit SHAs; ECR tags are immutable.
 - Lambda container images must be pushed with `--provenance=false --sbom=false`.

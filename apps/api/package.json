@@ -18,6 +18,7 @@
     "openapi:export": "nest build && node scripts/export-openapi.mjs ../../libs/api-types-generator/openapi/task-platform-api.json"
   },
   "dependencies": {
+    "@aws-sdk/client-ssm": "3.1194.0",
     "@codegenie/serverless-express": "5.0.0",
     "@nestjs/common": "12.7.3",
     "@nestjs/core": "12.7.3",

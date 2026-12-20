@@ -158,8 +158,7 @@ terraform-validate: ## Check formatting, validate, and run offline plan tests (n
 	terraform -chdir=infrastructure/bootstrap validate
 
 .PHONY: terraform-plan
-terraform-plan: ## Plan against the real account (needs aws-login, terraform.tfvars, TF_VAR_database_url)
-	@test -n "$${TF_VAR_database_url:-}" || { echo "Set TF_VAR_database_url (MongoDB Atlas connection string)"; exit 1; }
+terraform-plan: ## Plan against the real account (needs aws-login, terraform.tfvars; TF_VAR_database_url only to set the SSM secret)
 	terraform -chdir=$(TF_DIR) plan -input=false -out=$(TF_PLAN)
 
 .PHONY: e2e-live
