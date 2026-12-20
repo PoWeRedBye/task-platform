@@ -12,15 +12,17 @@ export const E2E_PREFIX = '[e2e]';
 
 const apiUrl = (process.env.API_URL ?? '').replace(/\/+$/, '');
 const token = process.env.ACCESS_TOKEN ?? '';
+// Second user, for the isolation checks; they are skipped when it is not configured.
+const otherToken = process.env.OTHER_ACCESS_TOKEN ?? '';
 const runId = process.env.E2E_RUN_ID ?? `local-${Date.now()}`;
 if (!apiUrl || !token) {
   console.error('API_URL and ACCESS_TOKEN are required');
   process.exit(2);
 }
 
-async function call(method, path, { body, auth = true } = {}) {
+async function call(method, path, { body, auth = true, as = token } = {}) {
   const headers = { accept: 'application/json' };
-  if (auth) headers.authorization = `Bearer ${token}`;
+  if (auth) headers.authorization = `Bearer ${as}`;
   if (body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(`${apiUrl}${path}`, {
     method,
@@ -33,15 +35,22 @@ async function call(method, path, { body, auth = true } = {}) {
   return { status: response.status, body: text ? JSON.parse(text) : undefined, requestId };
 }
 
-async function cleanup() {
-  const list = await call('GET', '/tasks');
+async function cleanupFor(as) {
+  const list = await call('GET', '/tasks', { as });
   assert.equal(list.status, 200, `list for cleanup failed (request ${list.requestId})`);
   const leftovers = list.body.filter((task) => task.title.startsWith(E2E_PREFIX));
   for (const task of leftovers) {
-    const removed = await call('DELETE', `/tasks/${task.id}`);
+    const removed = await call('DELETE', `/tasks/${task.id}`, { as });
     assert.ok([204, 404].includes(removed.status), `cleanup of ${task.id} failed`);
   }
-  console.log(`cleanup: removed ${leftovers.length} e2e task(s)`);
+  return leftovers.length;
+}
+
+/** Each user can only delete their own tasks, so cleanup runs once per user. */
+async function cleanup() {
+  let removed = await cleanupFor(token);
+  if (otherToken) removed += await cleanupFor(otherToken);
+  console.log(`cleanup: removed ${removed} e2e task(s)`);
 }
 
 const checks = [];
@@ -84,6 +93,26 @@ check('lists the new task newest first', async () => {
   assert.equal(list.status, 200);
   assert.equal(list.body[0]?.id, state.task.id);
 });
+
+if (otherToken) {
+  check('another user does not see the task', async () => {
+    const list = await call('GET', '/tasks', { as: otherToken });
+    assert.equal(list.status, 200);
+    assert.ok(!list.body.some((task) => task.id === state.task.id));
+  });
+
+  check('another user cannot delete the task (404, task survives)', async () => {
+    const attempt = await call('DELETE', `/tasks/${state.task.id}`, { as: otherToken });
+    assert.equal(attempt.status, 404);
+    const list = await call('GET', '/tasks');
+    assert.ok(
+      list.body.some((task) => task.id === state.task.id),
+      'owner still has the task',
+    );
+  });
+} else {
+  console.log('skip isolation checks: OTHER_ACCESS_TOKEN not set');
+}
 
 check('rejects invalid input', async () => {
   const invalid = await call('POST', '/tasks', { body: { title: '   ' } });

@@ -302,6 +302,8 @@ jobs:
         env:
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
+          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
           E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           if [ -z "$E2E_USERNAME" ] || [ -z "$E2E_PASSWORD" ]; then
@@ -314,6 +316,8 @@ jobs:
         env:
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
+          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
         run: |
           if [ -z "$E2E_USERNAME" ]; then exit 0; fi
           apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"
