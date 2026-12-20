@@ -1,6 +1,7 @@
 import type { LoggerService } from '@nestjs/common';
 
 import type { LogLevel } from '../../env-config.js';
+import { getRequestContext } from '../context/request-context.js';
 
 const LEVEL_ORDER: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
@@ -16,6 +17,8 @@ const defaultWrite: Write = (line) => {
  * Writes one JSON object per line to stdout. CloudWatch Logs Insights discovers
  * the fields automatically, so no log shipping agent or vendor SDK is needed.
  * Also implements Nest's LoggerService so framework logs share the same format.
+ * Inside a request every line carries `requestId` (and `userId` once authenticated) from the
+ * request context, so all lines of one request can be found with a single filter.
  */
 export class JsonLogger implements LoggerService {
   constructor(
@@ -84,7 +87,15 @@ export class JsonLogger implements LoggerService {
   }
 
   private format(level: LogLevel, message: string, fields: LogFields): string {
-    return JSON.stringify({ timestamp: new Date().toISOString(), level, message, ...fields });
+    const context = getRequestContext();
+    return JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level,
+      message,
+      requestId: context?.requestId,
+      userId: context?.userId,
+      ...fields,
+    });
   }
 }
 

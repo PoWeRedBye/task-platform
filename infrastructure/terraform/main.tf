@@ -170,7 +170,9 @@ resource "aws_lambda_function_url" "api" {
     allow_origins = var.cors_allowed_origins
     allow_methods = ["GET", "POST", "DELETE"]
     allow_headers = ["authorization", "content-type"]
-    max_age       = 3600
+    # Lets the web app read the request id and show it with server errors.
+    expose_headers = ["x-request-id"]
+    max_age        = 3600
   }
 }
 

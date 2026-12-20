@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 
 import { captureLogs } from '../../../test/support/fakes.js';
+import { runWithRequestContext } from '../context/request-context.js';
 import { JsonLogger } from './json-logger.js';
 
 describe('JsonLogger', () => {
@@ -65,5 +66,24 @@ describe('JsonLogger', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('stamps lines inside a request with the request id and user id', () => {
+    const logs = captureLogs();
+    const logger = new JsonLogger('info', logs.write);
+
+    runWithRequestContext({ requestId: 'req-42', userId: 'user-7' }, () => {
+      logger.info('inside');
+      logger.error(new Error('boom'));
+    });
+    logger.info('outside');
+
+    expect(logs.lines[0]).toMatchObject({
+      message: 'inside',
+      requestId: 'req-42',
+      userId: 'user-7',
+    });
+    expect(logs.lines[1]).toMatchObject({ message: 'boom', requestId: 'req-42' });
+    expect(logs.lines[2]).not.toHaveProperty('requestId');
   });
 });

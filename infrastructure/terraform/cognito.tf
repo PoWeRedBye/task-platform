@@ -95,8 +95,10 @@ resource "aws_cognito_user_pool_client" "web" {
   callback_urls = [for origin in local.auth_app_origins : "${origin}/auth/callback/"]
   logout_urls   = [for origin in local.auth_app_origins : "${origin}/"]
 
-  # Only the managed login pages authenticate users; no password APIs are exposed to the app.
-  explicit_auth_flows           = ["ALLOW_REFRESH_TOKEN_AUTH"]
+  # Browsers authenticate only through the managed login pages. ADMIN_USER_PASSWORD_AUTH is
+  # callable only with IAM credentials (cognito-idp:AdminInitiateAuth), never from the
+  # internet: it lets the operator get a token for end-to-end checks against the live API.
+  explicit_auth_flows           = ["ALLOW_REFRESH_TOKEN_AUTH", "ALLOW_ADMIN_USER_PASSWORD_AUTH"]
   prevent_user_existence_errors = "ENABLED"
   enable_token_revocation       = true
 

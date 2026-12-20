@@ -255,4 +255,26 @@ describe('API (e2e, in-memory repository)', () => {
       });
     });
   });
+
+  describe('request tracing', () => {
+    it('returns a request id and stamps every log line of the request with it', async () => {
+      repository.failWith = new Error('stack trace material');
+      const response = await api('alice').post('/tasks').send({ title: 'x' }).expect(500);
+
+      const requestId = response.headers['x-request-id'];
+      expect(requestId).toMatch(/^[0-9a-f-]{36}$/);
+      const lines = logs.lines.filter((line) => line.requestId === requestId);
+      expect(lines.map((line) => line.level)).toEqual(['error', 'info']);
+      expect(lines).toEqual([
+        expect.objectContaining({ level: 'error', userId: 'alice' }),
+        expect.objectContaining({ type: 'request', statusCode: 500, userId: 'alice' }),
+      ]);
+    });
+
+    it('gives every request its own id', async () => {
+      const first = await http().get('/health');
+      const second = await http().get('/health');
+      expect(first.headers['x-request-id']).not.toBe(second.headers['x-request-id']);
+    });
+  });
 });

@@ -63,6 +63,11 @@ describe('Lambda handler (Function URL events)', () => {
     });
   });
 
+  it('uses the Lambda request id as x-request-id', async () => {
+    const result = await invoke(functionUrlEvent('GET', '/health'));
+    expect(result.headers?.['x-request-id']).toBe('req-1');
+  });
+
   it('requires a token for task routes, before validation or the database', async () => {
     // Real app wiring (Cognito verifier included): no token means no network call and no DB.
     const result = await invoke(functionUrlEvent('POST', '/tasks', { title: '' }));

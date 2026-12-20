@@ -190,6 +190,10 @@ run "cognito_defaults_are_free_tier_and_public_client" {
     error_message = "A static web app cannot keep a client secret: the client must be public (PKCE)."
   }
   assert {
+    condition     = !contains(aws_cognito_user_pool_client.web.explicit_auth_flows, "ALLOW_USER_PASSWORD_AUTH")
+    error_message = "Passwords must never be sent to Cognito APIs from the browser (only managed login or IAM admin auth)."
+  }
+  assert {
     condition     = tolist(aws_cognito_user_pool_client.web.allowed_oauth_flows) == tolist(["code"])
     error_message = "Only the authorization code flow is allowed (no implicit flow)."
   }
@@ -211,6 +215,10 @@ run "cognito_defaults_are_free_tier_and_public_client" {
   assert {
     condition     = contains(aws_lambda_function_url.api.cors[0].allow_headers, "authorization")
     error_message = "Browsers must be allowed to send the Authorization header to the API."
+  }
+  assert {
+    condition     = contains(aws_lambda_function_url.api.cors[0].expose_headers, "x-request-id")
+    error_message = "The web app must be able to read x-request-id to show it with errors."
   }
 }
 

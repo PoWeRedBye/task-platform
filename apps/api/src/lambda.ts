@@ -2,6 +2,7 @@ import { configure as serverlessExpress } from '@codegenie/serverless-express';
 import type { Context, Handler, LambdaFunctionURLEvent, LambdaFunctionURLResult } from 'aws-lambda';
 import 'reflect-metadata';
 
+import { runWithRequestContext } from './common/context/request-context.js';
 import { createApp } from './create-app.js';
 
 type FunctionUrlHandler = (
@@ -42,7 +43,11 @@ await prewarm();
 /** Lambda entrypoint for Function URL (payload format 2.0) events. */
 export const handler: FunctionUrlHandler = async (event, context) => {
   const proxy = await getServer();
-  return (await proxy(event, context, () => undefined)) as LambdaFunctionURLResult;
+  // Same id as Lambda's START/END/REPORT lines and the x-amzn-RequestId response header.
+  return runWithRequestContext(
+    { requestId: context.awsRequestId },
+    async () => (await proxy(event, context, () => undefined)) as LambdaFunctionURLResult,
+  );
 };
 
 /** Test-only: drops the cached app so each test starts from a cold state. */

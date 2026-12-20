@@ -73,6 +73,13 @@ data "aws_iam_policy_document" "github_deploy" {
     ]
     resources = [aws_lambda_function.api.arn]
   }
+
+  # Post-deploy end-to-end check signs in the e2e user (credentials in GitHub secrets).
+  statement {
+    sid       = "E2eSignIn"
+    actions   = ["cognito-idp:AdminInitiateAuth"]
+    resources = [aws_cognito_user_pool.users.arn]
+  }
 }
 
 resource "aws_iam_role_policy" "github_deploy" {

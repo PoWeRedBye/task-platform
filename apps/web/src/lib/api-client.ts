@@ -16,6 +16,8 @@ export class ApiError extends Error {
     message: string,
     readonly status: number | null,
     readonly issues: NonNullable<ApiErrorResponse['issues']> = [],
+    /** API request id (x-request-id), to find the request in the logs. */
+    readonly requestId: string | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -84,7 +86,7 @@ export function createApiClient(
     }
 
     if (result.response.status === 401) auth?.onUnauthorized?.();
-    if (!result.response.ok) throw toApiError(result.response.status, result.error);
+    if (!result.response.ok) throw toApiError(result.response, result.error);
     // Typed by the generated paths; undefined only for 204 No Content (deleteTask).
     return result.data as T;
   }
@@ -106,12 +108,16 @@ export function trimTrailingSlashes(url: string): string {
   return url.slice(0, end);
 }
 
-function toApiError(status: number, body: unknown): ApiError {
+function toApiError(response: Response, body: unknown): ApiError {
+  const { status } = response;
+  const requestId = response.headers.get('x-request-id');
   // openapi-fetch parses JSON error bodies; anything else (e.g. a proxy HTML page) arrives as text.
   const payload: Partial<ApiErrorResponse> =
     typeof body === 'object' && body !== null ? (body as Partial<ApiErrorResponse>) : {};
-  const message = userMessage(status, payload);
-  return new ApiError(message, status, payload.issues ?? []);
+  let message = userMessage(status, payload);
+  // Server errors are the ones worth reporting: give the user something to quote.
+  if (status >= 500 && requestId) message = `${message} (Reference: ${requestId})`;
+  return new ApiError(message, status, payload.issues ?? [], requestId);
 }
 
 function userMessage(status: number, payload: Partial<ApiErrorResponse>): string {

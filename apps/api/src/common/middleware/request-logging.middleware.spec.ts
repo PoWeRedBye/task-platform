@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { EventEmitter } from 'node:events';
 
 import { captureLogs } from '../../../test/support/fakes.js';
+import { runWithRequestContext } from '../context/request-context.js';
 import { JsonLogger } from '../logging/json-logger.js';
 import { RequestLoggingMiddleware } from './request-logging.middleware.js';
 
@@ -46,5 +47,22 @@ describe('RequestLoggingMiddleware', () => {
     middleware.use({ method: 'GET', originalUrl: '/health' } as Request, response, jest.fn());
     response.emit('finish');
     expect(logs.lines[0]?.durationMs).toEqual(expect.any(Number));
+  });
+
+  it('logs the request id and the user id set later by the guard', () => {
+    const logs = captureLogs();
+    const middleware = new RequestLoggingMiddleware(new JsonLogger('info', logs.write));
+    const request = { method: 'GET', originalUrl: '/tasks' } as Request;
+    const response = Object.assign(new EventEmitter(), { statusCode: 200 }) as unknown as Response;
+    const context: { requestId: string; userId?: string } = { requestId: 'req-9' };
+
+    runWithRequestContext(context, () => {
+      middleware.use(request, response, jest.fn());
+    });
+    context.userId = 'user-1';
+    // 'finish' is emitted outside the async context, as it is by the socket.
+    response.emit('finish');
+
+    expect(logs.lines[0]).toMatchObject({ type: 'request', requestId: 'req-9', userId: 'user-1' });
   });
 });

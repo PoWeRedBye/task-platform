@@ -3,6 +3,7 @@ import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
 import type { AccessTokenVerifier } from '../../services/access-token-verifier.js';
+import { type RequestContext, runWithRequestContext } from '../context/request-context.js';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 import { IdentityProviderUnavailableError } from '../errors/identity-provider-unavailable.error.js';
 import { InvalidAccessTokenError } from '../errors/invalid-access-token.error.js';
@@ -69,5 +70,15 @@ describe('AuthGuard', () => {
     const outage = new IdentityProviderUnavailableError();
     verify.mockRejectedValue(outage);
     await expect(guard.canActivate(context)).rejects.toBe(outage);
+  });
+
+  it('records the user id in the request context for log lines', async () => {
+    const { guard, verify, context } = setup({ authorization: 'Bearer abc.def.ghi' });
+    verify.mockResolvedValue({ id: 'user-1' });
+    const requestContext: RequestContext = { requestId: 'r1' };
+
+    await runWithRequestContext(requestContext, () => guard.canActivate(context));
+
+    expect(requestContext.userId).toBe('user-1');
   });
 });

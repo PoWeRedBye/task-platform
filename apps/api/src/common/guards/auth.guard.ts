@@ -11,6 +11,7 @@ import type { Request } from 'express';
 import type { ApiErrorResponseDto } from '../../dto/response/api-error.response.dto.js';
 import type { AuthenticatedUser } from '../../interfaces/authenticated-user.interface.js';
 import { AccessTokenVerifier } from '../../services/access-token-verifier.js';
+import { getRequestContext } from '../context/request-context.js';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator.js';
 import { InvalidAccessTokenError } from '../errors/invalid-access-token.error.js';
 
@@ -51,6 +52,8 @@ export class AuthGuard implements CanActivate {
       }
       throw error;
     }
+    const requestContext = getRequestContext();
+    if (requestContext) requestContext.userId = request.user.id;
     return true;
   }
 }

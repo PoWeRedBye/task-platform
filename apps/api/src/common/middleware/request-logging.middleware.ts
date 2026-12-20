@@ -1,6 +1,7 @@
 import type { NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 
+import { getRequestContext } from '../context/request-context.js';
 import type { JsonLogger } from '../logging/json-logger.js';
 
 /**
@@ -17,10 +18,15 @@ export class RequestLoggingMiddleware implements NestMiddleware {
 
   use(request: Request, response: Response, next: NextFunction): void {
     const startedAt = this.now();
+    // 'finish' fires from the socket, outside the request's async context: keep a reference
+    // (the guard fills in userId later on this same object).
+    const context = getRequestContext();
     response.once('finish', () => {
       const durationMs = Number(this.now() - startedAt) / 1e6;
       this.logger.info('request completed', {
         type: 'request',
+        requestId: context?.requestId,
+        userId: context?.userId,
         method: request.method,
         path: request.originalUrl.split('?')[0],
         statusCode: response.statusCode,

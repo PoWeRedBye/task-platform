@@ -5,6 +5,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { JsonLogger } from './common/logging/json-logger.js';
+import { requestContextMiddleware } from './common/middleware/request-context.middleware.js';
 import { RequestLoggingMiddleware } from './common/middleware/request-logging.middleware.js';
 import { AppValidationPipe } from './common/pipes/validation.pipe.js';
 import { type AppConfig, loadConfig } from './env-config.js';
@@ -20,6 +21,8 @@ export interface CreatedApp {
 /** Applies HTTP behaviour shared by the local server, the Lambda handler and tests. */
 export function configureApp(app: NestExpressApplication, logger: JsonLogger): void {
   app.disable('x-powered-by');
+  // First: everything after it (logging, guard, handlers, filters) runs inside the context.
+  app.use(requestContextMiddleware());
   const requestLogging = new RequestLoggingMiddleware(logger);
   app.use((req: Request, res: Response, next: NextFunction) => {
     requestLogging.use(req, res, next);

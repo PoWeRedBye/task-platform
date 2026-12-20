@@ -297,6 +297,26 @@ jobs:
             echo "Attempt $attempt failed, retrying..."; sleep 5
           done
           echo "::error::Health check failed after deployment"; exit 1
+      # Real user, real token, real database: create, list, delete. A failure rolls back.
+      - name: End-to-end check against the deployed API
+        env:
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ -z "$E2E_USERNAME" ] || [ -z "$E2E_PASSWORD" ]; then
+            echo "::warning::E2E_USERNAME/E2E_PASSWORD secrets are not set; skipping the e2e check"; exit 0
+          fi
+          apps/api/scripts/e2e-live.sh
+      # Never leave test tasks behind, even when the check or the deploy failed half-way.
+      - name: Remove e2e test data
+        if: always() && env.IMAGE_URI != ''
+        env:
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+        run: |
+          if [ -z "$E2E_USERNAME" ]; then exit 0; fi
+          apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"
       - name: Roll back to the previous image
         if: failure() && env.PREVIOUS_IMAGE_URI != ''
         run: |

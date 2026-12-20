@@ -48,7 +48,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - Tasks are owner-scoped: every `TasksRepository` method takes `ownerId` and filters by it. Another user's task must behave exactly like a missing one (404), and `ownerId` is never returned.
 - Map DB connectivity failures to `DatabaseUnavailableError` (→ 503). Mongo outages arrive as P2010 "Server selection timeout", not P1001.
 - All error bodies follow `ApiErrorResponseDto`; validation errors come from `AppValidationPipe` (`issues[{path,message}]`, one per field); `AllExceptionsFilter` hides 5xx details.
-- Logging: `JsonLogger` (one JSON line to stdout). Never log bodies, headers, query strings, or connection strings.
+- Logging: `JsonLogger` (one JSON line to stdout). Never log bodies, headers, query strings, or connection strings. Request-scoped values live in `AsyncLocalStorage` (`common/context/request-context.ts`): every line inside a request gets `requestId` (Lambda `awsRequestId`, else a UUID; also the `x-request-id` response header) and `userId`; do not pass them through call chains by hand.
 - CORS: in AWS it is set **only** on the Function URL (Terraform). `main.ts` enables it for local dev only. Never add it in `create-app.ts`/`lambda.ts` (duplicate headers break browsers).
 - Lambda: the Nest app and Prisma client are created once per execution environment (`getServer()` in lambda.ts); Prisma connects lazily.
 - The Lambda image ships an esbuild bundle (`apps/api/scripts/bundle-lambda.mjs` → `lambda.mjs`), not `node_modules`. After adding a runtime dependency, run `make docker-build` and invoke it under RIE: packages that load files by path or optional peers may need an `external` entry. `@IsPhoneNumber` is stubbed out of the bundle.

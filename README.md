@@ -437,7 +437,17 @@ The bottleneck at roughly 10× load is the database, not Lambda:
 
 ## Observability
 
-- **Logs:** each request produces one JSON line (`type: "request"`, method, path, status, `durationMs`, timestamp). Errors are logged with name, message, stack and cause. Lambda adds `START/END/REPORT` lines with request ID, duration, billed duration, memory and init duration. Retention is 7 days.
+- **Logs:** each request produces one JSON line (`type: "request"`, method, path, status, `durationMs`, `requestId`, `userId`, timestamp). Errors are logged with name, message, stack and cause. Lambda adds `START/END/REPORT` lines with request ID, duration, billed duration, memory and init duration. Retention is 7 days.
+- **Request tracing:** every response carries `x-request-id`. In Lambda it is the invocation's `awsRequestId`, the same id as Lambda's `START/END/REPORT` lines; locally it is a random UUID. The id lives in an `AsyncLocalStorage` request context, so `JsonLogger` adds `requestId` (and `userId`, the Cognito `sub`, once the token is verified) to every line written during that request: request line, error stack, framework logs. No ids are passed around by hand. The web app shows the id with server errors ("Reference: …"), so a user can report it:
+
+  ```text
+  fields @timestamp, level, message, path, statusCode, userId, error.stack
+  | filter requestId = "<reference>"
+  | sort @timestamp asc
+  ```
+
+  All requests of one user: `filter userId = "<cognito sub>"`.
+
 - **Health:** `GET /health` (used by the deploy job and the frontend indicator).
 - **Investigating errors:**
 
@@ -457,6 +467,7 @@ The bottleneck at roughly 10× load is the database, not Lambda:
   Latency: `filter type = "request" | stats avg(durationMs), pct(durationMs, 95) by path`. Cold starts: `filter @type = "REPORT" and ispresent(@initDuration)`.
 
 - **503s:** database unreachable. Check the Atlas status page, the IP access list and credentials. The `cause` field shows the driver error.
+- **Post-deploy e2e:** after the health check, the deploy job runs `apps/api/scripts/e2e-live.sh` as a real Cognito user (GitHub `production` secrets `E2E_USERNAME` / `E2E_PASSWORD`; the deploy role may call `cognito-idp:AdminInitiateAuth` on this pool only, and the web client allows `ADMIN_USER_PASSWORD_AUTH`, which needs IAM credentials and cannot be used from a browser). It checks 401 without or with a forged token, create (trimmed title, no `ownerId`), list order, 400s, delete and 404 on a second delete. A failure rolls the deploy back. Every task it creates is titled `[e2e] …` and is deleted afterwards, also by an `always()` cleanup step, so test data never stays in the database. Locally: `make e2e-live` (uses `AWS_PROFILE` and the credentials in `apps/api/.env`).
 - **Deployment failures:** the GitHub Actions log for the `deploy` job shows the step that failed. A failed health check triggers an automatic rollback to the previous image. Check `aws lambda get-function --function-name task-platform-prod-api --query 'Configuration.[LastUpdateStatus,LastUpdateStatusReason]'`.
 
 ---

@@ -155,6 +155,12 @@ terraform-plan: ## Plan against the real account (needs aws-login, terraform.tfv
 	@test -n "$${TF_VAR_database_url:-}" || { echo "Set TF_VAR_database_url (MongoDB Atlas connection string)"; exit 1; }
 	terraform -chdir=$(TF_DIR) plan -input=false -out=$(TF_PLAN)
 
+.PHONY: e2e-live
+e2e-live: ## End-to-end check of the deployed API as a real user (AWS_PROFILE; E2E_USERNAME/E2E_PASSWORD or MY_USERNAME/MY_USER_PASSWORD in apps/api/.env)
+	@set -a; . apps/api/.env; set +a; \
+	E2E_USERNAME="$${E2E_USERNAME:-$${MY_USERNAME:-}}" E2E_PASSWORD="$${E2E_PASSWORD:-$${MY_USER_PASSWORD:-}}" \
+	AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=eu-north-1 apps/api/scripts/e2e-live.sh
+
 .PHONY: aws-login
 aws-login: ## Log in to AWS through the console sign-in (aws login; temporary credentials) using AWS_PROFILE
 	aws login --profile $(AWS_PROFILE)

@@ -89,6 +89,37 @@ describe('createApiClient', () => {
     });
   });
 
+  it('adds the request id to server errors so users can report it', async () => {
+    const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>().mockResolvedValue(
+      new Response(JSON.stringify({ statusCode: 500, message: 'Internal server error' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json', 'x-request-id': 'abc-123' },
+      }),
+    );
+    const client = createApiClient('https://api.example.com', fetchMock);
+
+    await expect(client.listTasks()).rejects.toMatchObject({
+      status: 500,
+      requestId: 'abc-123',
+      message: 'The server had a problem. Please try again shortly. (Reference: abc-123)',
+    });
+  });
+
+  it('keeps client errors free of the reference but still records the id', async () => {
+    const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>().mockResolvedValue(
+      new Response(JSON.stringify({ statusCode: 404, message: 'Task not found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json', 'x-request-id': 'abc-404' },
+      }),
+    );
+    const client = createApiClient('https://api.example.com', fetchMock);
+
+    await expect(client.deleteTask('x')).rejects.toMatchObject({
+      message: 'Task not found',
+      requestId: 'abc-404',
+    });
+  });
+
   it('hides server error details behind a friendly message for 5xx', async () => {
     const fetchMock = jest
       .fn<Promise<Response>, Parameters<typeof fetch>>()
