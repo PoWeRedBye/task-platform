@@ -172,15 +172,11 @@ resource "aws_lambda_function_url" "api" {
   }
 }
 
-# Public Function URLs need both permissions (InvokeFunction required since Oct 2025).
-resource "aws_lambda_permission" "function_url_public" {
-  statement_id           = "FunctionURLAllowPublicAccess"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.api.function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
-
+# Public Function URLs need two resource-policy statements:
+# - lambda:InvokeFunctionUrl (Sid FunctionURLAllowPublicAccess) is added by AWS itself when a
+#   Function URL with authorization_type NONE is created. Declaring it here as well fails with
+#   409 "statement id already exists" (seen on the first apply, 2026-12-20), so it is not managed.
+# - lambda:InvokeFunction via the Function URL (required since Oct 2025) is not added automatically.
 resource "aws_lambda_permission" "function_url_invoke" {
   statement_id             = "FunctionURLAllowInvokeAction"
   action                   = "lambda:InvokeFunction"
