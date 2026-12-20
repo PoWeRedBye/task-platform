@@ -1,38 +1,61 @@
+import { InvalidAccessTokenError } from '../../src/common/errors/invalid-access-token.error.js';
+import type { AuthenticatedUser } from '../../src/interfaces/authenticated-user.interface.js';
 import type { NewTask, Task } from '../../src/interfaces/task.interface.js';
 import { TasksRepository } from '../../src/repository/tasks.repository.js';
+import { AccessTokenVerifier } from '../../src/services/access-token-verifier.js';
 
 /** In-memory TasksRepository for tests that exercise the HTTP stack without a database. */
 export class InMemoryTasksRepository extends TasksRepository {
-  readonly tasks: Task[] = [];
+  readonly tasks: (Task & { ownerId: string })[] = [];
   private sequence = 0;
   failWith: Error | undefined;
 
-  findMany(limit: number): Promise<Task[]> {
+  findMany(ownerId: string, limit: number): Promise<Task[]> {
     if (this.failWith) return Promise.reject(this.failWith);
-    const newestFirst = [...this.tasks].sort(
-      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
-    );
-    return Promise.resolve(newestFirst.slice(0, limit));
+    const newestFirst = this.tasks
+      .filter((task) => task.ownerId === ownerId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return Promise.resolve(newestFirst.slice(0, limit).map(withoutOwner));
   }
 
   create(task: NewTask): Promise<Task> {
     if (this.failWith) return Promise.reject(this.failWith);
     this.sequence += 1;
-    const created: Task = {
+    const created = {
       id: this.sequence.toString(16).padStart(24, '0'),
+      ownerId: task.ownerId,
       title: task.title,
       createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, this.sequence)),
     };
     this.tasks.push(created);
-    return Promise.resolve(created);
+    return Promise.resolve(withoutOwner(created));
   }
 
-  delete(id: string): Promise<boolean> {
+  delete(ownerId: string, id: string): Promise<boolean> {
     if (this.failWith) return Promise.reject(this.failWith);
-    const index = this.tasks.findIndex((task) => task.id === id);
+    const index = this.tasks.findIndex((task) => task.id === id && task.ownerId === ownerId);
     if (index === -1) return Promise.resolve(false);
     this.tasks.splice(index, 1);
     return Promise.resolve(true);
+  }
+}
+
+function withoutOwner({ id, title, createdAt }: Task): Task {
+  return { id, title, createdAt };
+}
+
+/**
+ * Token verifier for tests: `test.<id>` is a valid token for user <id>, anything else is
+ * rejected like an invalid Cognito token. `failWith` simulates an unreachable JWKS endpoint.
+ */
+export class FakeAccessTokenVerifier extends AccessTokenVerifier {
+  failWith: Error | undefined;
+
+  verify(token: string): Promise<AuthenticatedUser> {
+    if (this.failWith) return Promise.reject(this.failWith);
+    const match = /^test\.(.+)$/.exec(token);
+    if (!match?.[1]) return Promise.reject(new InvalidAccessTokenError());
+    return Promise.resolve({ id: match[1] });
   }
 }
 

@@ -16,9 +16,12 @@ datasource db {
 
 model Task {
   id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  /// Cognito `sub` of the user who owns the task.
+  ownerId   String
   title     String
   createdAt DateTime @default(now())
 
-  @@index([createdAt])
+  // Serves the only list query: one owner's tasks, newest first.
+  @@index([ownerId, createdAt(sort: Desc)])
   @@map("tasks")
 }

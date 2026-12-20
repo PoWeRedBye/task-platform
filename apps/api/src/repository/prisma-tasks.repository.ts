@@ -23,9 +23,10 @@ export class PrismaTasksRepository extends TasksRepository {
     super();
   }
 
-  async findMany(limit: number): Promise<Task[]> {
+  async findMany(ownerId: string, limit: number): Promise<Task[]> {
     return this.run(() =>
       this.prisma.task.findMany({
+        where: { ownerId },
         select: taskSelect,
         orderBy: { createdAt: 'desc' },
         take: limit,
@@ -35,13 +36,17 @@ export class PrismaTasksRepository extends TasksRepository {
 
   async create(task: NewTask): Promise<Task> {
     return this.run(() =>
-      this.prisma.task.create({ data: { title: task.title }, select: taskSelect }),
+      this.prisma.task.create({
+        data: { ownerId: task.ownerId, title: task.title },
+        select: taskSelect,
+      }),
     );
   }
 
-  async delete(id: string): Promise<boolean> {
-    // deleteMany reports a count instead of throwing when the id does not exist.
-    const result = await this.run(() => this.prisma.task.deleteMany({ where: { id } }));
+  async delete(ownerId: string, id: string): Promise<boolean> {
+    // deleteMany reports a count instead of throwing when nothing matches. Matching on both id
+    // and owner makes another user's task indistinguishable from a missing one.
+    const result = await this.run(() => this.prisma.task.deleteMany({ where: { id, ownerId } }));
     return result.count > 0;
   }
 

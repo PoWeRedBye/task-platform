@@ -139,3 +139,48 @@ describe('trimTrailingSlashes', () => {
     expect(trimTrailingSlashes(input)).toBe(expected);
   });
 });
+
+describe('createApiClient with auth', () => {
+  it('sends the access token as a bearer token', async () => {
+    const fetchMock = jest
+      .fn<Promise<Response>, Parameters<typeof fetch>>()
+      .mockResolvedValue(jsonResponse(200, []));
+    const client = createApiClient('https://api.example.com', fetchMock, {
+      getAccessToken: () => 'abc.def.ghi',
+    });
+
+    await client.listTasks();
+    expect(sentRequest(fetchMock).headers.get('authorization')).toBe('Bearer abc.def.ghi');
+  });
+
+  it('sends no Authorization header while signed out', async () => {
+    const fetchMock = jest
+      .fn<Promise<Response>, Parameters<typeof fetch>>()
+      .mockResolvedValue(jsonResponse(200, { status: 'ok', uptime: 1 }));
+    const client = createApiClient('https://api.example.com', fetchMock, {
+      getAccessToken: () => null,
+    });
+
+    await client.getHealth();
+    expect(sentRequest(fetchMock).headers.has('authorization')).toBe(false);
+  });
+
+  it('reports a rejected token and throws a session-expired error', async () => {
+    const fetchMock = jest
+      .fn<Promise<Response>, Parameters<typeof fetch>>()
+      .mockResolvedValue(
+        jsonResponse(401, { statusCode: 401, error: 'Unauthorized', message: 'Invalid token' }),
+      );
+    const onUnauthorized = jest.fn();
+    const client = createApiClient('https://api.example.com', fetchMock, {
+      getAccessToken: () => 'expired',
+      onUnauthorized,
+    });
+
+    await expect(client.listTasks()).rejects.toMatchObject({
+      status: 401,
+      message: 'Your session has expired. Please sign in again.',
+    });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+});

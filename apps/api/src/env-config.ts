@@ -28,6 +28,16 @@ const envSchema = z.object({
         .filter((origin) => origin.length > 0),
     ),
   ),
+  /** Cognito user pool that issues access tokens, e.g. eu-north-1_AbC123xyz. Not a secret. */
+  COGNITO_USER_POOL_ID: z.string({ error: 'COGNITO_USER_POOL_ID is required' }).check(
+    z.regex(/^[a-z]{2}(-[a-z]+)+-\d_[A-Za-z0-9]+$/, {
+      error: 'COGNITO_USER_POOL_ID must look like <region>_<id>',
+    }),
+  ),
+  /** App client the web app signs in with; access tokens for other clients are rejected. */
+  COGNITO_CLIENT_ID: z
+    .string({ error: 'COGNITO_CLIENT_ID is required' })
+    .check(z.regex(/^[A-Za-z0-9]{1,128}$/, { error: 'COGNITO_CLIENT_ID must be alphanumeric' })),
   LOG_LEVEL: z._default(z.enum(['debug', 'info', 'warn', 'error']), 'info'),
   /** Upper bound on rows returned by GET /tasks, protects memory and response size. */
   TASKS_LIST_LIMIT: z._default(integer(1, 10_000), 1000),

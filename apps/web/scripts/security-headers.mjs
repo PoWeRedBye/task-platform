@@ -5,10 +5,13 @@ export const DEFAULT_API_URL = 'http://localhost:3000';
 
 /**
  * @param {string | undefined} apiUrl NEXT_PUBLIC_API_URL used for the build
+ * @param {string | undefined} [cognitoDomain] NEXT_PUBLIC_COGNITO_DOMAIN (token endpoint host)
  * @returns {string} contents of the `_headers` file
  */
-export function buildHeadersFile(apiUrl) {
+export function buildHeadersFile(apiUrl, cognitoDomain) {
   const apiOrigin = new URL(apiUrl || DEFAULT_API_URL).origin;
+  // The browser exchanges the sign-in code for tokens at <cognito domain>/oauth2/token.
+  const peers = cognitoDomain ? [apiOrigin, new URL(cognitoDomain).origin] : [apiOrigin];
 
   const csp = [
     "default-src 'self'",
@@ -18,8 +21,8 @@ export function buildHeadersFile(apiUrl) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self'",
-    // The only network peer: the task API (Lambda Function URL).
-    `connect-src 'self' ${apiOrigin}`,
+    // Network peers: the task API (Lambda Function URL) and Cognito's token endpoint.
+    `connect-src 'self' ${peers.join(' ')}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

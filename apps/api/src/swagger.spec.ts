@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
 
 import { InMemoryTasksRepository } from '../test/support/fakes.js';
+import { TEST_ENV } from '../test/support/test-env.js';
 import { AppModule } from './app.module.js';
 import { JsonLogger } from './common/logging/json-logger.js';
 import { loadConfig } from './env-config.js';
@@ -9,7 +10,7 @@ import { buildOpenApiDocument } from './swagger.js';
 
 describe('buildOpenApiDocument', () => {
   it('describes every endpoint and its DTO schemas', async () => {
-    const config = loadConfig({ DATABASE_URL: 'mongodb://localhost/test' });
+    const config = loadConfig(TEST_ENV);
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.forRoot(config, new JsonLogger('error', () => undefined))],
     })

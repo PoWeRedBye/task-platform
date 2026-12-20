@@ -134,10 +134,12 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      NODE_ENV         = "production"
-      LOG_LEVEL        = "info"
-      DATABASE_URL     = var.database_url
-      TASKS_LIST_LIMIT = "1000"
+      NODE_ENV             = "production"
+      LOG_LEVEL            = "info"
+      DATABASE_URL         = var.database_url
+      TASKS_LIST_LIMIT     = "1000"
+      COGNITO_USER_POOL_ID = aws_cognito_user_pool.users.id
+      COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
     }
   }
 
@@ -167,7 +169,7 @@ resource "aws_lambda_function_url" "api" {
   cors {
     allow_origins = var.cors_allowed_origins
     allow_methods = ["GET", "POST", "DELETE"]
-    allow_headers = ["content-type"]
+    allow_headers = ["authorization", "content-type"]
     max_age       = 3600
   }
 }

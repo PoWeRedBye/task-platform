@@ -20,3 +20,23 @@ output "github_deploy_role_arn" {
 output "log_group_name" {
   value = aws_cloudwatch_log_group.api.name
 }
+
+output "cognito_user_pool_id" {
+  description = "Cognito user pool id (API env COGNITO_USER_POOL_ID)."
+  value       = aws_cognito_user_pool.users.id
+}
+
+output "cognito_client_id" {
+  description = "Web app client id (API env COGNITO_CLIENT_ID, web env NEXT_PUBLIC_COGNITO_CLIENT_ID)."
+  value       = aws_cognito_user_pool_client.web.id
+}
+
+output "cognito_domain_url" {
+  description = "Managed login base URL (web env NEXT_PUBLIC_COGNITO_DOMAIN)."
+  value       = "https://${aws_cognito_user_pool_domain.auth.domain}.auth.${var.aws_region}.amazoncognito.com"
+}
+
+output "google_redirect_uri" {
+  description = "Authorized redirect URI to register in the Google OAuth client."
+  value       = "https://${aws_cognito_user_pool_domain.auth.domain}.auth.${var.aws_region}.amazoncognito.com/oauth2/idpresponse"
+}

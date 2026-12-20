@@ -42,7 +42,7 @@ describe('TaskBoard', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual([expect.stringContaining('First'), expect.stringContaining('Second')]);
-    expect(screen.getByRole('heading', { name: 'All tasks (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'My tasks (2)' })).toBeInTheDocument();
   });
 
   it('shows an error state and recovers on retry', async () => {
@@ -73,21 +73,6 @@ describe('TaskBoard', () => {
     const items = await screen.findAllByRole('listitem');
     expect(items[0]).toHaveTextContent('New');
     expect(items[1]).toHaveTextContent('Old');
-  });
-
-  it('shows the API health state', async () => {
-    render(<TaskBoard client={fakeClient()} />);
-    expect(screen.getByText('Checking API…')).toBeInTheDocument();
-    expect(await screen.findByText('API online')).toBeInTheDocument();
-  });
-
-  it('marks the API as unreachable when the health check fails', async () => {
-    render(
-      <TaskBoard
-        client={fakeClient({ getHealth: jest.fn().mockRejectedValue(new Error('down')) })}
-      />,
-    );
-    expect(await screen.findByText('API unreachable')).toBeInTheDocument();
   });
 
   it('removes a task after a successful delete', async () => {

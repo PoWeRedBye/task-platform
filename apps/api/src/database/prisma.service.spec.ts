@@ -1,13 +1,14 @@
 import { jest } from '@jest/globals';
 
 import { captureLogs } from '../../test/support/fakes.js';
+import { TEST_ENV } from '../../test/support/test-env.js';
 import { JsonLogger } from '../common/logging/json-logger.js';
 import { loadConfig } from '../env-config.js';
 import { PrismaService } from './prisma.service.js';
 
 describe('PrismaService', () => {
   it('does not connect eagerly and disconnects on module destroy', async () => {
-    const config = loadConfig({ DATABASE_URL: 'mongodb://localhost:27017/test' });
+    const config = loadConfig(TEST_ENV);
     const service = new PrismaService(config, new JsonLogger('error', captureLogs().write));
     const disconnect = jest.spyOn(service, '$disconnect').mockResolvedValue(undefined);
 
@@ -18,7 +19,7 @@ describe('PrismaService', () => {
 
   it('subscribes to query events when query logging is enabled', () => {
     const config = loadConfig({
-      DATABASE_URL: 'mongodb://localhost:27017/test',
+      ...TEST_ENV,
       PRISMA_LOG_QUERIES: 'true',
     });
     const on = jest.spyOn(PrismaService.prototype, '$on');

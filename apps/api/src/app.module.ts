@@ -1,11 +1,13 @@
 import { type DynamicModule, Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 
+import { AuthGuard } from './common/guards/auth.guard.js';
 import { JsonLogger } from './common/logging/json-logger.js';
 import { HealthController, TasksController } from './controllers/index.js';
 import { PrismaModule } from './database/prisma.module.js';
 import { APP_CONFIG, type AppConfig } from './env-config.js';
 import { PrismaTasksRepository, TasksRepository } from './repository/index.js';
-import { TasksService } from './services/index.js';
+import { AccessTokenVerifier, CognitoAccessTokenVerifier, TasksService } from './services/index.js';
 
 @Module({})
 export class AppModule {
@@ -20,6 +22,10 @@ export class AppModule {
         { provide: APP_CONFIG, useValue: config },
         { provide: JsonLogger, useValue: logger },
         TasksService,
+        // One verifier per execution environment: it caches the pool's JWKS after the first request.
+        { provide: AccessTokenVerifier, useValue: new CognitoAccessTokenVerifier(config) },
+        // Every route requires a valid access token unless marked @Public().
+        { provide: APP_GUARD, useClass: AuthGuard },
         // The abstract class is the DI token; swap the implementation here (tests use an in-memory one).
         { provide: TasksRepository, useClass: PrismaTasksRepository },
       ],

@@ -4,11 +4,14 @@ import request from 'supertest';
 
 import { AppModule } from '../../src/app.module.js';
 import { DatabaseUnavailableError } from '../../src/common/errors/database-unavailable.error.js';
+import { IdentityProviderUnavailableError } from '../../src/common/errors/identity-provider-unavailable.error.js';
 import { JsonLogger } from '../../src/common/logging/json-logger.js';
 import { configureApp } from '../../src/create-app.js';
 import { loadConfig } from '../../src/env-config.js';
 import { TasksRepository } from '../../src/repository/tasks.repository.js';
-import { InMemoryTasksRepository, captureLogs } from '../support/fakes.js';
+import { AccessTokenVerifier } from '../../src/services/access-token-verifier.js';
+import { FakeAccessTokenVerifier, InMemoryTasksRepository, captureLogs } from '../support/fakes.js';
+import { TEST_ENV } from '../support/test-env.js';
 
 /**
  * Full HTTP stack (routing, body parsing, validation, filters, logging) with the
@@ -17,19 +20,23 @@ import { InMemoryTasksRepository, captureLogs } from '../support/fakes.js';
 describe('API (e2e, in-memory repository)', () => {
   let app: NestExpressApplication;
   let repository: InMemoryTasksRepository;
+  let verifier: FakeAccessTokenVerifier;
   let logs: ReturnType<typeof captureLogs>;
 
   beforeEach(async () => {
     repository = new InMemoryTasksRepository();
+    verifier = new FakeAccessTokenVerifier();
     logs = captureLogs();
     const logger = new JsonLogger('info', logs.write);
-    const config = loadConfig({ DATABASE_URL: 'mongodb://localhost/test', TASKS_LIST_LIMIT: '2' });
+    const config = loadConfig({ ...TEST_ENV, TASKS_LIST_LIMIT: '2' });
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.forRoot(config, logger)],
     })
       .overrideProvider(TasksRepository)
       .useValue(repository)
+      .overrideProvider(AccessTokenVerifier)
+      .useValue(verifier)
       .compile();
     app = moduleRef.createNestApplication<NestExpressApplication>({
       bodyParser: false,
@@ -44,6 +51,9 @@ describe('API (e2e, in-memory repository)', () => {
   });
 
   const http = () => request(app.getHttpServer());
+  /** Requests as a signed-in user (the fake verifier accepts `test.<id>` tokens). */
+  const api = (user = 'alice') =>
+    request.agent(app.getHttpServer()).set('authorization', `Bearer test.${user}`);
 
   it('GET /health returns status and integer uptime', async () => {
     const response = await http().get('/health').expect(200);
@@ -52,26 +62,26 @@ describe('API (e2e, in-memory repository)', () => {
   });
 
   it('GET /tasks returns [] when empty', async () => {
-    await http().get('/tasks').expect(200).expect([]);
+    await api().get('/tasks').expect(200).expect([]);
   });
 
   it('POST /tasks creates a trimmed task and GET /tasks lists it', async () => {
-    const created = await http().post('/tasks').send({ title: '  Plan sprint ' }).expect(201);
+    const created = await api().post('/tasks').send({ title: '  Plan sprint ' }).expect(201);
     expect(created.body).toEqual({
       id: expect.stringMatching(/^[0-9a-f]{24}$/) as unknown,
       title: 'Plan sprint',
       createdAt: expect.any(String) as unknown,
     });
 
-    const list = await http().get('/tasks').expect(200);
+    const list = await api().get('/tasks').expect(200);
     expect(list.body).toEqual([created.body]);
   });
 
   it('GET /tasks returns newest first and respects TASKS_LIST_LIMIT', async () => {
     for (const title of ['one', 'two', 'three']) {
-      await http().post('/tasks').send({ title }).expect(201);
+      await api().post('/tasks').send({ title }).expect(201);
     }
-    const list = await http().get('/tasks').expect(200);
+    const list = await api().get('/tasks').expect(200);
     expect((list.body as { title: string }[]).map((task) => task.title)).toEqual(['three', 'two']);
   });
 
@@ -81,7 +91,7 @@ describe('API (e2e, in-memory repository)', () => {
     ['numeric title', { title: 5 }],
     ['missing title', {}],
   ])('POST /tasks rejects %s with 400 and issue details', async (_label, body) => {
-    const response = await http().post('/tasks').send(body).expect(400);
+    const response = await api().post('/tasks').send(body).expect(400);
     expect(response.body).toMatchObject({
       statusCode: 400,
       error: 'Bad Request',
@@ -92,7 +102,7 @@ describe('API (e2e, in-memory repository)', () => {
   });
 
   it('POST /tasks rejects malformed JSON with 400', async () => {
-    const response = await http()
+    const response = await api()
       .post('/tasks')
       .set('content-type', 'application/json')
       .send('{"title":')
@@ -101,7 +111,7 @@ describe('API (e2e, in-memory repository)', () => {
   });
 
   it('POST /tasks rejects bodies above the size limit with 413', async () => {
-    await http()
+    await api()
       .post('/tasks')
       .send({ title: 'x'.repeat(20_000) })
       .expect(413);
@@ -111,7 +121,7 @@ describe('API (e2e, in-memory repository)', () => {
     repository.failWith = new DatabaseUnavailableError({
       cause: new Error('mongodb://user:pw@host down'),
     });
-    const response = await http().get('/tasks').expect(503);
+    const response = await api().get('/tasks').expect(503);
     expect(response.body).toEqual({
       statusCode: 503,
       error: 'Service Unavailable',
@@ -122,7 +132,7 @@ describe('API (e2e, in-memory repository)', () => {
 
   it('returns 500 with a generic message for unexpected errors', async () => {
     repository.failWith = new Error('stack trace material');
-    const response = await http().post('/tasks').send({ title: 'x' }).expect(500);
+    const response = await api().post('/tasks').send({ title: 'x' }).expect(500);
     expect(response.body).toEqual({
       statusCode: 500,
       error: 'Internal Server Error',
@@ -131,16 +141,16 @@ describe('API (e2e, in-memory repository)', () => {
   });
 
   it('DELETE /tasks/:id removes the task and returns 204 without a body', async () => {
-    const created = await http().post('/tasks').send({ title: 'Remove me' }).expect(201);
+    const created = await api().post('/tasks').send({ title: 'Remove me' }).expect(201);
     const { id } = created.body as { id: string };
 
-    const response = await http().delete(`/tasks/${id}`).expect(204);
+    const response = await api().delete(`/tasks/${id}`).expect(204);
     expect(response.text).toBe('');
-    await http().get('/tasks').expect(200).expect([]);
+    await api().get('/tasks').expect(200).expect([]);
   });
 
   it('DELETE /tasks/:id returns 404 for an unknown or already deleted task', async () => {
-    const response = await http().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(404);
+    const response = await api().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(404);
     expect(response.body).toEqual({
       statusCode: 404,
       error: 'Not Found',
@@ -150,13 +160,13 @@ describe('API (e2e, in-memory repository)', () => {
 
   it('DELETE /tasks/:id rejects malformed ids with 400 before touching the database', async () => {
     repository.failWith = new Error('must not be called');
-    const response = await http().delete('/tasks/not-an-object-id').expect(400);
+    const response = await api().delete('/tasks/not-an-object-id').expect(400);
     expect(response.body).toMatchObject({ statusCode: 400, message: 'Validation failed' });
   });
 
   it('DELETE /tasks/:id returns 503 when the database is unavailable', async () => {
     repository.failWith = new DatabaseUnavailableError();
-    await http().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(503);
+    await api().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(503);
   });
 
   it('returns 404 in the API error shape for unknown routes', async () => {
@@ -165,7 +175,7 @@ describe('API (e2e, in-memory repository)', () => {
   });
 
   it('logs one structured line per request without bodies or query strings', async () => {
-    await http().post('/tasks?apiKey=secret').send({ title: 'private title' }).expect(201);
+    await api().post('/tasks?apiKey=secret').send({ title: 'private title' }).expect(201);
     const requestLogs = logs.lines.filter((line) => line.type === 'request');
     expect(requestLogs).toEqual([
       expect.objectContaining({
@@ -181,5 +191,68 @@ describe('API (e2e, in-memory repository)', () => {
   it('does not advertise the framework', async () => {
     const response = await http().get('/health');
     expect(response.headers['x-powered-by']).toBeUndefined();
+  });
+
+  describe('authentication and ownership', () => {
+    it('GET /health stays public', async () => {
+      await http().get('/health').expect(200);
+    });
+
+    it.each([
+      ['no Authorization header', undefined, 'Authentication required'],
+      ['a non-bearer scheme', 'Basic dXNlcjpwdw==', 'Authentication required'],
+      ['an invalid token', 'Bearer forged-token', 'Invalid or expired access token'],
+    ])('rejects %s with 401 in the API error shape', async (_label, header, message) => {
+      const call = http().get('/tasks');
+      if (header) void call.set('authorization', header);
+      const response = await call.expect(401);
+      expect(response.body).toEqual({ statusCode: 401, error: 'Unauthorized', message });
+    });
+
+    it('rejects writes without a token before touching the database', async () => {
+      repository.failWith = new Error('must not be called');
+      await http().post('/tasks').send({ title: 'x' }).expect(401);
+      await http().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(401);
+    });
+
+    it("lists only the caller's own tasks", async () => {
+      await api('alice').post('/tasks').send({ title: 'alice task' }).expect(201);
+      await api('bob').post('/tasks').send({ title: 'bob task' }).expect(201);
+
+      const alice = await api('alice').get('/tasks').expect(200);
+      expect((alice.body as { title: string }[]).map((task) => task.title)).toEqual(['alice task']);
+      const bob = await api('bob').get('/tasks').expect(200);
+      expect((bob.body as { title: string }[]).map((task) => task.title)).toEqual(['bob task']);
+    });
+
+    it("cannot delete another user's task: 404 and the task survives", async () => {
+      const created = await api('alice').post('/tasks').send({ title: 'keep me' }).expect(201);
+      const { id } = created.body as { id: string };
+
+      const response = await api('bob').delete(`/tasks/${id}`).expect(404);
+      expect(response.body).toEqual({
+        statusCode: 404,
+        error: 'Not Found',
+        message: 'Task not found',
+      });
+
+      const alice = await api('alice').get('/tasks').expect(200);
+      expect(alice.body).toEqual([created.body]);
+    });
+
+    it('does not expose the owner id in responses', async () => {
+      const created = await api('alice').post('/tasks').send({ title: 'x' }).expect(201);
+      expect(created.body).not.toHaveProperty('ownerId');
+    });
+
+    it('returns 503 when the signing keys cannot be loaded', async () => {
+      verifier.failWith = new IdentityProviderUnavailableError();
+      const response = await api().get('/tasks').expect(503);
+      expect(response.body).toEqual({
+        statusCode: 503,
+        error: 'Service Unavailable',
+        message: 'Service temporarily unavailable',
+      });
+    });
   });
 });

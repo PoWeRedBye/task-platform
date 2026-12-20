@@ -5,6 +5,8 @@ import type { PrismaService } from '../database/prisma.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaTasksRepository, isConnectivityError } from './prisma-tasks.repository.js';
 
+const owner = 'user-sub-1';
+
 const row = {
   id: '65f000000000000000000001',
   title: 'Persisted',
@@ -26,25 +28,26 @@ function knownError(code: string, message = 'failure'): Prisma.PrismaClientKnown
 }
 
 describe('PrismaTasksRepository', () => {
-  it('queries newest tasks first with a limit and explicit field selection', async () => {
+  it("queries only the owner's tasks, newest first, with a limit and explicit fields", async () => {
     const { task, repository } = setup();
     task.findMany.mockResolvedValue([row]);
 
-    await expect(repository.findMany(10)).resolves.toEqual([row]);
+    await expect(repository.findMany(owner, 10)).resolves.toEqual([row]);
     expect(task.findMany).toHaveBeenCalledWith({
+      where: { ownerId: owner },
       select: { id: true, title: true, createdAt: true },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });
   });
 
-  it('creates a task with only the title', async () => {
+  it('creates a task with only the owner and title', async () => {
     const { task, repository } = setup();
     task.create.mockResolvedValue(row);
 
-    await expect(repository.create({ title: 'Persisted' })).resolves.toEqual(row);
+    await expect(repository.create({ ownerId: owner, title: 'Persisted' })).resolves.toEqual(row);
     expect(task.create).toHaveBeenCalledWith({
-      data: { title: 'Persisted' },
+      data: { ownerId: owner, title: 'Persisted' },
       select: { id: true, title: true, createdAt: true },
     });
   });
@@ -54,30 +57,31 @@ describe('PrismaTasksRepository', () => {
     const cause = new Prisma.PrismaClientInitializationError('cannot connect', 'test');
     task.findMany.mockRejectedValue(cause);
 
-    await expect(repository.findMany(1)).rejects.toBeInstanceOf(DatabaseUnavailableError);
-    await expect(repository.findMany(1)).rejects.toMatchObject({ cause });
+    await expect(repository.findMany(owner, 1)).rejects.toBeInstanceOf(DatabaseUnavailableError);
+    await expect(repository.findMany(owner, 1)).rejects.toMatchObject({ cause });
   });
 
-  it('deletes by id and reports whether a task was removed', async () => {
+  it('deletes by id and owner and reports whether a task was removed', async () => {
     const { task, repository } = setup();
     task.deleteMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
 
-    await expect(repository.delete(row.id)).resolves.toBe(true);
-    await expect(repository.delete(row.id)).resolves.toBe(false);
-    expect(task.deleteMany).toHaveBeenCalledWith({ where: { id: row.id } });
+    await expect(repository.delete(owner, row.id)).resolves.toBe(true);
+    await expect(repository.delete(owner, row.id)).resolves.toBe(false);
+    // Another user's task does not match the filter, so it is reported as not found.
+    expect(task.deleteMany).toHaveBeenCalledWith({ where: { id: row.id, ownerId: owner } });
   });
 
   it('translates connectivity failures on delete', async () => {
     const { task, repository } = setup();
     task.deleteMany.mockRejectedValue(new Prisma.PrismaClientInitializationError('down', 'test'));
-    await expect(repository.delete(row.id)).rejects.toBeInstanceOf(DatabaseUnavailableError);
+    await expect(repository.delete(owner, row.id)).rejects.toBeInstanceOf(DatabaseUnavailableError);
   });
 
   it('rethrows other errors unchanged', async () => {
     const { task, repository } = setup();
     const error = knownError('P2002', 'Unique constraint failed');
     task.create.mockRejectedValue(error);
-    await expect(repository.create({ title: 'x' })).rejects.toBe(error);
+    await expect(repository.create({ ownerId: owner, title: 'x' })).rejects.toBe(error);
   });
 });
 

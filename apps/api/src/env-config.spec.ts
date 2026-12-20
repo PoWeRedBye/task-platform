@@ -1,6 +1,10 @@
 import { InvalidConfigError, loadConfig } from './env-config.js';
 
-const validEnv = { DATABASE_URL: 'mongodb+srv://user:secret@cluster.example.net/db' };
+const validEnv = {
+  DATABASE_URL: 'mongodb+srv://user:secret@cluster.example.net/db',
+  COGNITO_USER_POOL_ID: 'eu-north-1_AbC123xyz',
+  COGNITO_CLIENT_ID: '1example23456789abcdefghij',
+};
 
 describe('loadConfig', () => {
   it('applies defaults for optional variables', () => {
@@ -8,6 +12,8 @@ describe('loadConfig', () => {
       NODE_ENV: 'development',
       PORT: 3000,
       DATABASE_URL: validEnv.DATABASE_URL,
+      COGNITO_USER_POOL_ID: validEnv.COGNITO_USER_POOL_ID,
+      COGNITO_CLIENT_ID: validEnv.COGNITO_CLIENT_ID,
       CORS_ORIGINS: ['http://localhost:3001'],
       LOG_LEVEL: 'info',
       TASKS_LIST_LIMIT: 1000,
@@ -41,7 +47,7 @@ describe('loadConfig', () => {
   });
 
   it('rejects non-MongoDB connection strings', () => {
-    expect(() => loadConfig({ DATABASE_URL: 'postgres://localhost/db' })).toThrow(
+    expect(() => loadConfig({ ...validEnv, DATABASE_URL: 'postgres://localhost/db' })).toThrow(
       /DATABASE_URL: DATABASE_URL must be a MongoDB connection string/,
     );
   });
@@ -57,7 +63,7 @@ describe('loadConfig', () => {
   });
 
   it('never echoes secret values in the error message', () => {
-    const env = { DATABASE_URL: 'redis://user:topsecret@host' };
+    const env = { ...validEnv, DATABASE_URL: 'redis://user:topsecret@host' };
     expect.assertions(2);
     try {
       loadConfig(env);
@@ -65,5 +71,14 @@ describe('loadConfig', () => {
       expect(error).toBeInstanceOf(InvalidConfigError);
       expect((error as Error).message).not.toContain('topsecret');
     }
+  });
+
+  it.each([
+    ['COGNITO_USER_POOL_ID', undefined, /COGNITO_USER_POOL_ID is required/],
+    ['COGNITO_USER_POOL_ID', 'not-a-pool', /COGNITO_USER_POOL_ID must look like/],
+    ['COGNITO_CLIENT_ID', undefined, /COGNITO_CLIENT_ID is required/],
+    ['COGNITO_CLIENT_ID', 'has spaces', /COGNITO_CLIENT_ID must be alphanumeric/],
+  ])('rejects %s=%s', (name, value, message) => {
+    expect(() => loadConfig({ ...validEnv, [name]: value })).toThrow(message);
   });
 });

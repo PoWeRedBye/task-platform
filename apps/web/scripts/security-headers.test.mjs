@@ -12,6 +12,16 @@ describe('buildHeadersFile', () => {
     expect(buildHeadersFile(undefined)).toContain("connect-src 'self' http://localhost:3000;");
   });
 
+  it('allows the Cognito token endpoint when sign-in is configured', () => {
+    const file = buildHeadersFile(
+      'https://api.example.com',
+      'https://tp-auth.auth.eu-north-1.amazoncognito.com/',
+    );
+    expect(file).toContain(
+      "connect-src 'self' https://api.example.com https://tp-auth.auth.eu-north-1.amazoncognito.com;",
+    );
+  });
+
   it('forbids framing and plugins', () => {
     const file = buildHeadersFile('https://api.example.com');
 

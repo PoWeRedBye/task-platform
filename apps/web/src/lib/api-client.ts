@@ -31,6 +31,13 @@ export interface ApiClient {
 
 type Fetch = typeof fetch;
 
+export interface ApiClientAuth {
+  /** Current access token, or null when signed out (the request is then sent without one). */
+  getAccessToken: () => string | null;
+  /** Called when the API rejects the token (expired or revoked), before the error is thrown. */
+  onUnauthorized?: () => void;
+}
+
 /** The part of an openapi-fetch result this client needs (success and error variants both fit). */
 interface FetchResult<T> {
   data?: T;
@@ -45,10 +52,15 @@ interface FetchResult<T> {
 export function createApiClient(
   baseUrl: string,
   fetchImpl: Fetch = (input, init) => fetch(input, init),
+  auth?: ApiClientAuth,
 ): ApiClient {
   const client = createClient<paths>({
     baseUrl: trimTrailingSlashes(baseUrl),
-    fetch: (request) => fetchImpl(request),
+    fetch: (request) => {
+      const token = auth?.getAccessToken();
+      if (token) request.headers.set('authorization', `Bearer ${token}`);
+      return fetchImpl(request);
+    },
   });
 
   async function send<T>(
@@ -71,6 +83,7 @@ export function createApiClient(
       );
     }
 
+    if (result.response.status === 401) auth?.onUnauthorized?.();
     if (!result.response.ok) throw toApiError(result.response.status, result.error);
     // Typed by the generated paths; undefined only for 204 No Content (deleteTask).
     return result.data as T;
@@ -97,13 +110,17 @@ function toApiError(status: number, body: unknown): ApiError {
   // openapi-fetch parses JSON error bodies; anything else (e.g. a proxy HTML page) arrives as text.
   const payload: Partial<ApiErrorResponse> =
     typeof body === 'object' && body !== null ? (body as Partial<ApiErrorResponse>) : {};
-  const message =
-    status >= 500
-      ? 'The server had a problem. Please try again shortly.'
-      : (payload.issues?.[0]?.message ?? payload.message ?? `Request failed (${status})`);
+  const message = userMessage(status, payload);
   return new ApiError(message, status, payload.issues ?? []);
 }
 
-export const apiClient = createApiClient(
-  process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000',
-);
+function userMessage(status: number, payload: Partial<ApiErrorResponse>): string {
+  if (status >= 500) return 'The server had a problem. Please try again shortly.';
+  if (status === 401) return 'Your session has expired. Please sign in again.';
+  return payload.issues?.[0]?.message ?? payload.message ?? `Request failed (${status})`;
+}
+
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3000';
+
+/** Client without credentials, for public endpoints (health). */
+export const publicApiClient = createApiClient(API_URL);

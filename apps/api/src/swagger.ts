@@ -7,6 +7,12 @@ export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {
     .setTitle('Task Platform API')
     .setDescription('Create, list and delete tasks.')
     .setVersion('1.0.0')
+    .addBearerAuth({
+      type: 'http',
+      scheme: 'bearer',
+      bearerFormat: 'JWT',
+      description: 'Cognito access token',
+    })
     .build();
   return SwaggerModule.createDocument(app, config);
 }

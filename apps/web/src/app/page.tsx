@@ -1,5 +1,5 @@
-import { TaskBoard } from '@/components/task-board';
+import { AppShell } from '@/components/app-shell';
 
 export default function HomePage() {
-  return <TaskBoard />;
+  return <AppShell />;
 }

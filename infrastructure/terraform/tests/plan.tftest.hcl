@@ -30,6 +30,11 @@ variables {
   budget_alert_email          = ""
   create_github_oidc_provider = true
   github_oidc_subject_prefix  = null
+  cognito_domain_prefix       = null
+  auth_extra_origins          = ["http://localhost:3001"]
+  cognito_deletion_protection = false
+  google_client_id            = ""
+  google_client_secret        = ""
   image_tag                   = "0123456789abcdef0123456789abcdef01234567"
   database_url                = "mongodb+srv://user:pass@cluster0.example.mongodb.net/tasks"
   cors_allowed_origins        = ["https://task-platform.pages.dev"]
@@ -168,3 +173,72 @@ run "oidc_subject_rejects_wildcards" {
 
   expect_failures = [var.github_oidc_subject_prefix]
 }
+
+run "cognito_defaults_are_free_tier_and_public_client" {
+  command = plan
+
+  assert {
+    condition     = aws_cognito_user_pool.users.user_pool_tier == "ESSENTIALS"
+    error_message = "Essentials has a 10,000 MAU free tier; Plus has none."
+  }
+  assert {
+    condition     = aws_cognito_user_pool.users.admin_create_user_config[0].allow_admin_create_user_only == false
+    error_message = "Users must be able to sign up themselves."
+  }
+  assert {
+    condition     = aws_cognito_user_pool_client.web.generate_secret == false
+    error_message = "A static web app cannot keep a client secret: the client must be public (PKCE)."
+  }
+  assert {
+    condition     = tolist(aws_cognito_user_pool_client.web.allowed_oauth_flows) == tolist(["code"])
+    error_message = "Only the authorization code flow is allowed (no implicit flow)."
+  }
+  assert {
+    condition = toset(aws_cognito_user_pool_client.web.callback_urls) == toset([
+      "https://task-platform.pages.dev/auth/callback/",
+      "http://localhost:3001/auth/callback/",
+    ])
+    error_message = "Callbacks are the site and local dev only."
+  }
+  assert {
+    condition     = length(aws_cognito_identity_provider.google) == 0 && tolist(aws_cognito_user_pool_client.web.supported_identity_providers) == tolist(["COGNITO"])
+    error_message = "Google sign-in is off until a Google client id is configured."
+  }
+  assert {
+    condition     = aws_cognito_user_pool_domain.auth.domain == "task-platform-prod-auth"
+    error_message = "Default managed login domain prefix is <project>-<environment>-auth."
+  }
+  assert {
+    condition     = contains(aws_lambda_function_url.api.cors[0].allow_headers, "authorization")
+    error_message = "Browsers must be allowed to send the Authorization header to the API."
+  }
+}
+
+run "google_sign_in_can_be_enabled" {
+  command = plan
+
+  variables {
+    google_client_id     = "123-abc.apps.googleusercontent.com"
+    google_client_secret = "test-secret"
+  }
+
+  assert {
+    condition     = length(aws_cognito_identity_provider.google) == 1
+    error_message = "Google identity provider is created when a client id is set."
+  }
+  assert {
+    condition     = toset(aws_cognito_user_pool_client.web.supported_identity_providers) == toset(["COGNITO", "Google"])
+    error_message = "The web client offers Google next to email sign-in."
+  }
+}
+
+run "google_requires_a_secret" {
+  command = plan
+
+  variables {
+    google_client_id = "123-abc.apps.googleusercontent.com"
+  }
+
+  expect_failures = [var.google_client_secret]
+}
+

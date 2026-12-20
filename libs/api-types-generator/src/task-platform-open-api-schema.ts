@@ -28,7 +28,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List tasks, newest first */
+    /** List the caller's tasks, newest first */
     get: operations['listTasks'];
     put?: never;
     /** Create a task */
@@ -49,7 +49,7 @@ export interface paths {
     get?: never;
     put?: never;
     post?: never;
-    /** Delete a task */
+    /** Delete one of the caller's tasks */
     delete: operations['deleteTask'];
     options?: never;
     head?: never;
@@ -152,6 +152,15 @@ export interface operations {
           'application/json': components['schemas']['TaskResponseDto'][];
         };
       };
+      /** @description Missing, invalid or expired access token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiErrorResponseDto'];
+        };
+      };
       /** @description Database unavailable */
       503: {
         headers: {
@@ -186,6 +195,15 @@ export interface operations {
       };
       /** @description Validation failed */
       400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiErrorResponseDto'];
+        };
+      };
+      /** @description Missing, invalid or expired access token */
+      401: {
         headers: {
           [name: string]: unknown;
         };
@@ -241,7 +259,16 @@ export interface operations {
           'application/json': components['schemas']['ApiErrorResponseDto'];
         };
       };
-      /** @description Task not found */
+      /** @description Missing, invalid or expired access token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiErrorResponseDto'];
+        };
+      };
+      /** @description No such task among the caller's tasks (another user's task included) */
       404: {
         headers: {
           [name: string]: unknown;

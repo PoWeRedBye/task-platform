@@ -39,6 +39,16 @@
               }
             }
           },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponseDto"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Database unavailable",
             "content": {
@@ -50,7 +60,12 @@
             }
           }
         },
-        "summary": "List tasks, newest first",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List the caller's tasks, newest first",
         "tags": ["tasks"]
       },
       "post": {
@@ -87,6 +102,16 @@
               }
             }
           },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponseDto"
+                }
+              }
+            }
+          },
           "413": {
             "description": "Body above 10 KB",
             "content": {
@@ -108,6 +133,11 @@
             }
           }
         },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Create a task",
         "tags": ["tasks"]
       }
@@ -142,8 +172,18 @@
               }
             }
           },
+          "401": {
+            "description": "Missing, invalid or expired access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponseDto"
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Task not found",
+            "description": "No such task among the caller's tasks (another user's task included)",
             "content": {
               "application/json": {
                 "schema": {
@@ -163,7 +203,12 @@
             }
           }
         },
-        "summary": "Delete a task",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Delete one of the caller's tasks",
         "tags": ["tasks"]
       }
     }
@@ -177,6 +222,14 @@
   "tags": [],
   "servers": [],
   "components": {
+    "securitySchemes": {
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "description": "Cognito access token"
+      }
+    },
     "schemas": {
       "HealthStatus": {
         "type": "string",

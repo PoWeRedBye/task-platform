@@ -19,7 +19,7 @@ apps/api        NestJS API. main.ts = local HTTP server, lambda.ts = Lambda hand
                 Layer-first: src/{controllers,services,repository,interfaces,dto/response} with index.ts barrels, one module
                 (app.module.ts), env-config.ts, src/common/{errors,filters,logging,middleware,pipes}, src/database (Prisma).
                 One folder per layer even for a single file; specs next to the file; tests in test/e2e and test/support.
-apps/web        Next.js static UI (components/, hooks/, lib/api-client.ts)
+apps/web        Next.js static UI (components/, hooks/, lib/api-client.ts, lib/auth.ts = Cognito PKCE sign-in)
 libs/api-types-generator  generated OpenAPI JSON + types (+ TASK_TITLE_MAX_LENGTH read from it). Never edit generated files.
 libs/tsconfig            tsconfig presets (base, backend, library, next); apps `extends` them
 libs/eslint-config       ESLint base/next-js + Prettier config (import sorting); each package has a thin eslint.config.js
@@ -44,6 +44,8 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 
 - New code goes into the matching layer folder (export it from that folder's `index.ts`) and is registered in `app.module.ts`. Do not add feature modules unless the service grows a second domain.
 - Controllers: HTTP only. `TasksService`: business logic. Persistence only via the `TasksRepository` abstract class (also the DI token); `PrismaTasksRepository` is the only Prisma user besides `PrismaService`.
+- Auth: global `AuthGuard` (APP_GUARD) requires a Cognito access token on every route; mark public routes with `@Public()`, get the caller with `@CurrentUser()`. Token checks live behind the `AccessTokenVerifier` abstract class (tests use `FakeAccessTokenVerifier`, tokens `test.<userId>`).
+- Tasks are owner-scoped: every `TasksRepository` method takes `ownerId` and filters by it. Another user's task must behave exactly like a missing one (404), and `ownerId` is never returned.
 - Map DB connectivity failures to `DatabaseUnavailableError` (→ 503). Mongo outages arrive as P2010 "Server selection timeout", not P1001.
 - All error bodies follow `ApiErrorResponseDto`; validation errors come from `AppValidationPipe` (`issues[{path,message}]`, one per field); `AllExceptionsFilter` hides 5xx details.
 - Logging: `JsonLogger` (one JSON line to stdout). Never log bodies, headers, query strings, or connection strings.

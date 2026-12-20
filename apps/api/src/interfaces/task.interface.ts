@@ -6,5 +6,7 @@ export interface Task {
 }
 
 export interface NewTask {
+  /** Owner of the task: the Cognito `sub` of the user who created it. */
+  ownerId: string;
   title: string;
 }

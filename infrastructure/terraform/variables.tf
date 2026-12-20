@@ -139,3 +139,44 @@ variable "ecr_force_delete" {
   type        = bool
   default     = true
 }
+
+variable "cognito_domain_prefix" {
+  description = "Prefix of the Cognito managed login domain (<prefix>.auth.<region>.amazoncognito.com). Must be unique in the region and must not contain aws, amazon or cognito. null = <project>-<environment>-auth."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.cognito_domain_prefix == null || can(regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", var.cognito_domain_prefix))
+    error_message = "cognito_domain_prefix must be lowercase letters, digits and hyphens (max 63)."
+  }
+}
+
+variable "auth_extra_origins" {
+  description = "Origins besides cors_allowed_origins that Cognito may redirect to after sign-in/sign-out (local dev). Their /auth/callback/ and / paths are registered."
+  type        = list(string)
+  default     = ["http://localhost:3001"]
+}
+
+variable "cognito_deletion_protection" {
+  description = "Protect the user pool from deletion. false keeps `terraform destroy` working for this learning stack."
+  type        = bool
+  default     = false
+}
+
+variable "google_client_id" {
+  description = "Google OAuth client id for 'Sign in with Google'. Empty disables the Google provider."
+  type        = string
+  default     = ""
+}
+
+variable "google_client_secret" {
+  description = "Google OAuth client secret. Required when google_client_id is set; pass via TF_VAR_google_client_secret."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.google_client_id == "" || var.google_client_secret != ""
+    error_message = "google_client_secret is required when google_client_id is set."
+  }
+}

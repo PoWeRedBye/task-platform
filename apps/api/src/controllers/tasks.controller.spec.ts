@@ -1,8 +1,11 @@
 import { jest } from '@jest/globals';
 import { Test } from '@nestjs/testing';
 
+import type { AuthenticatedUser } from '../interfaces/index.js';
 import { TasksService } from '../services/tasks.service.js';
 import { TasksController } from './tasks.controller.js';
+
+const user: AuthenticatedUser = { id: 'user-sub-1' };
 
 describe('TasksController', () => {
   async function setup() {
@@ -23,7 +26,7 @@ describe('TasksController', () => {
     service.list.mockResolvedValue([
       { id: 'a1', title: 'One', createdAt: new Date('2026-02-03T04:05:06.000Z') },
     ]);
-    await expect(controller.list()).resolves.toEqual([
+    await expect(controller.list(user)).resolves.toEqual([
       { id: 'a1', title: 'One', createdAt: '2026-02-03T04:05:06.000Z' },
     ]);
   });
@@ -31,7 +34,7 @@ describe('TasksController', () => {
   it('returns an empty array when there are no tasks', async () => {
     const { service, controller } = await setup();
     service.list.mockResolvedValue([]);
-    await expect(controller.list()).resolves.toEqual([]);
+    await expect(controller.list(user)).resolves.toEqual([]);
   });
 
   it('creates a task and returns its DTO', async () => {
@@ -41,26 +44,30 @@ describe('TasksController', () => {
       title: 'New',
       createdAt: new Date('2026-01-01T00:00:00.000Z'),
     });
-    await expect(controller.create({ title: 'New' })).resolves.toEqual({
+    await expect(controller.create(user, { title: 'New' })).resolves.toEqual({
       id: 'b2',
       title: 'New',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
-    expect(service.create).toHaveBeenCalledWith({ title: 'New' });
+    expect(service.create).toHaveBeenCalledWith(user, { title: 'New' });
   });
 
   it('deletes an existing task', async () => {
     const { service, controller } = await setup();
     service.delete.mockResolvedValue(true);
-    await expect(controller.remove({ id: '6b26e0a6a2cbc872127ed902' })).resolves.toBeUndefined();
-    expect(service.delete).toHaveBeenCalledWith('6b26e0a6a2cbc872127ed902');
+    await expect(
+      controller.remove(user, { id: '6b26e0a6a2cbc872127ed902' }),
+    ).resolves.toBeUndefined();
+    expect(service.delete).toHaveBeenCalledWith(user, '6b26e0a6a2cbc872127ed902');
   });
 
   it('throws 404 in the API error shape when the task does not exist', async () => {
     const { service, controller } = await setup();
     service.delete.mockResolvedValue(false);
-    await expect(controller.remove({ id: '6b26e0a6a2cbc872127ed902' })).rejects.toMatchObject({
-      response: { statusCode: 404, error: 'Not Found', message: 'Task not found' },
-    });
+    await expect(controller.remove(user, { id: '6b26e0a6a2cbc872127ed902' })).rejects.toMatchObject(
+      {
+        response: { statusCode: 404, error: 'Not Found', message: 'Task not found' },
+      },
+    );
   });
 });

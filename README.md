@@ -94,22 +94,24 @@ infrastructure/terraform/  ECR, Lambda, Function URL, IAM, GitHub OIDC, logs, bu
 - **Layers:** controllers only handle HTTP. `TasksService` holds the business rules (list limit, creation, deletion). Persistence goes through the abstract `TasksRepository` class, which is also the DI token. Only `PrismaTasksRepository` knows about Prisma, so services and controllers are tested without a database.
 - **Validation:** a global `AppValidationPipe` (Nest `ValidationPipe` with `whitelist`, `transform`, `stopAtFirstError`) validates the DTO classes. `CreateTaskRequestDto` trims the title, then requires a non-empty string of at most 200 characters; unknown properties are stripped; non-object bodies are rejected. `TaskIdRequestDto` rejects ids that are not MongoDB ObjectIds with 400 before the database is touched. Errors keep the `{ path, message }` issue format, one issue per field.
 - **API contract (as in rs20):** the DTO decorators produce an OpenAPI document (`src/swagger.ts`). `make api-types` exports it without a server or database (`apps/api/scripts/export-openapi.mjs`) and runs `openapi-typescript` into `libs/api-types-generator`. The web app calls the API through `openapi-fetch` typed by those generated `paths`, and reads contract limits (such as the 200-character title) from the generated document. CI regenerates the types and fails if the committed files are stale. Swagger UI is served at `http://localhost:3000/docs` by the local server only, not by Lambda.
+- **Authentication:** users sign up and sign in with **Amazon Cognito** (email + password with email verification; optional Google). A global `AuthGuard` requires a valid Cognito **access token** (`Authorization: Bearer …`) on every route except `@Public()` ones (`/health`). `CognitoAccessTokenVerifier` checks signature, issuer, expiry, `token_use=access` and client id with `aws-jwt-verify`; the signing keys (JWKS) are fetched once per execution environment and cached. Missing or invalid token → 401; Cognito keys unreachable → 503.
+- **Ownership:** each task stores `ownerId` (the Cognito `sub`). Every repository query filters by it, so a user only lists and deletes their own tasks. Deleting another user's task returns the same **404** as a missing one, so task ids of other users cannot be probed. `ownerId` is never returned by the API.
 - **Errors:** every non-2xx response has the shape `{ statusCode, error, message, issues? }`. Unexpected errors return a generic 500 and are logged with the stack trace server-side only. When the database is unreachable, the API returns **503**.
 - **Limits:** JSON bodies are capped at 10 KB (413 above that). `GET /tasks` returns newest first and is capped at `TASKS_LIST_LIMIT` (default 1000) so a large collection cannot exhaust Lambda memory.
 - **Request logging:** a middleware writes one JSON line per completed request: `timestamp`, `method`, `path` (without the query string), `statusCode`, `durationMs`. It also covers 404s and body-parser errors. Bodies, headers and query strings are never logged.
 
-| Endpoint            | Success                              | Errors                                |
-| ------------------- | ------------------------------------ | ------------------------------------- |
-| `GET /health`       | `200 {"status":"ok","uptime":12}`    | none (it does not touch the database) |
-| `GET /tasks`        | `200 [{id,title,createdAt}]` or `[]` | 503 if the DB is unavailable          |
-| `POST /tasks`       | `201 {id,title,createdAt}`           | 400 validation or bad JSON, 413, 503  |
-| `DELETE /tasks/:id` | `204` (no body)                      | 400 malformed id, 404 unknown id, 503 |
+| Endpoint               | Success                                         | Errors                                               |
+| ---------------------- | ----------------------------------------------- | ---------------------------------------------------- |
+| `GET /health` (public) | `200 {"status":"ok","uptime":12}`               | none (it does not touch the database)                |
+| `GET /tasks`           | `200 [{id,title,createdAt}]` (caller's) or `[]` | 401, 503                                             |
+| `POST /tasks`          | `201 {id,title,createdAt}`                      | 401, 400 validation or bad JSON, 413, 503            |
+| `DELETE /tasks/:id`    | `204` (no body)                                 | 401, 400 malformed id, 404 unknown or not yours, 503 |
 
 `uptime` is the process uptime in seconds. In Lambda, that is the age of the current execution environment, not of the deployment.
 
 ### Frontend
 
-A static export with no Node server, so no SSR, route handlers or server actions. A single client component tree: `TaskBoard` uses `useTasks` (load, retry, optimistic prepend after create) and `useHealth` (polls `/health` every 30 s while the tab is visible). It shows loading, empty, error-with-retry, and API-health states, and the layout is responsive down to 320 px. `NEXT_PUBLIC_API_URL` is inlined at build time, and a production build fails if it is missing.
+A static export with no Node server, so no SSR, route handlers or server actions. Sign-in uses the Cognito **managed login** pages with the OAuth 2.0 authorization code flow and **PKCE** (`src/lib/auth.ts`): "Sign in" / "Create account" (/ "Continue with Google") redirect to Cognito, which returns to `/auth/callback/`, where the code is exchanged for tokens (state checked against CSRF). The session (60-minute access + ID token, no refresh token) is kept in `localStorage`; on expiry or a 401 the user signs in again, which is one click while the Cognito session cookie lives. "Sign out" also ends the Cognito session. `AppShell` shows the health badge and either the sign-in panel or the signed-in `TaskBoard`, which uses `useTasks` (load, retry, optimistic prepend after create) and `useHealth` (polls `/health` every 30 s while the tab is visible). It shows loading, empty, error-with-retry, and API-health states, and the layout is responsive down to 320 px. `NEXT_PUBLIC_API_URL` is inlined at build time, and a production build fails if it is missing.
 
 ### Database access
 
@@ -164,16 +166,18 @@ Offline alternative with MongoDB 8 in Docker (single-node replica set on 127.0.0
 
 API (`apps/api/.env`, see `.env.example`):
 
-| Variable             | Default                 | Purpose                                                                                                |
-| -------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`       | — (required)            | MongoDB connection string. Keep `serverSelectionTimeoutMS` below the Lambda timeout (5000 recommended) |
-| `PORT`               | `3000`                  | Local server only                                                                                      |
-| `CORS_ORIGINS`       | `http://localhost:3001` | Local server only; in AWS, CORS is configured on the Function URL                                      |
-| `LOG_LEVEL`          | `info`                  | `debug`, `info`, `warn`, `error`                                                                       |
-| `TASKS_LIST_LIMIT`   | `1000`                  | Max tasks returned by `GET /tasks`                                                                     |
-| `PRISMA_LOG_QUERIES` | `false`                 | Log query durations at debug level                                                                     |
+| Variable               | Default                 | Purpose                                                                                                |
+| ---------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`         | — (required)            | MongoDB connection string. Keep `serverSelectionTimeoutMS` below the Lambda timeout (5000 recommended) |
+| `PORT`                 | `3000`                  | Local server only                                                                                      |
+| `CORS_ORIGINS`         | `http://localhost:3001` | Local server only; in AWS, CORS is configured on the Function URL                                      |
+| `LOG_LEVEL`            | `info`                  | `debug`, `info`, `warn`, `error`                                                                       |
+| `TASKS_LIST_LIMIT`     | `1000`                  | Max tasks returned by `GET /tasks`                                                                     |
+| `PRISMA_LOG_QUERIES`   | `false`                 | Log query durations at debug level                                                                     |
+| `COGNITO_USER_POOL_ID` | — (required)            | `terraform output cognito_user_pool_id`                                                                |
+| `COGNITO_CLIENT_ID`    | — (required)            | `terraform output cognito_client_id`; access tokens of other clients are rejected                      |
 
-Web (`apps/web/.env.local`): `NEXT_PUBLIC_API_URL`, the API base URL without a trailing slash.
+Web (`apps/web/.env.local`): `NEXT_PUBLIC_API_URL` (API base URL without a trailing slash), `NEXT_PUBLIC_COGNITO_DOMAIN` (`terraform output cognito_domain_url`), `NEXT_PUBLIC_COGNITO_CLIENT_ID`, and optionally `NEXT_PUBLIC_COGNITO_GOOGLE_ENABLED=true`. The Cognito client accepts `http://localhost:3001/auth/callback/` for local dev, so local sign-in works against the real user pool.
 
 Invalid or missing API configuration fails at startup with variable names only (values are never echoed).
 
@@ -336,17 +340,17 @@ Deployment is off until the repository variable **`DEPLOY_ENABLED`** is `true` (
 
 **Frontend: Cloudflare Pages** (Git integration, no workflow needed):
 
-| Setting                | Value                                                                                                                      |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Framework preset       | None                                                                                                                       |
-| Build command          | `pnpm --filter @task-platform/web... build` (Pages runs `pnpm install` itself first, detecting pnpm from `packageManager`) |
-| Build output directory | `apps/web/out`                                                                                                             |
-| Root directory         | `/` (repository root)                                                                                                      |
-| Environment variables  | `NEXT_PUBLIC_API_URL` = Function URL without trailing slash; `NODE_VERSION` = `26`                                         |
+| Setting                | Value                                                                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Framework preset       | None                                                                                                                                                                      |
+| Build command          | `pnpm --filter @task-platform/web... build` (Pages runs `pnpm install` itself first, detecting pnpm from `packageManager`)                                                |
+| Build output directory | `apps/web/out`                                                                                                                                                            |
+| Root directory         | `/` (repository root)                                                                                                                                                     |
+| Environment variables  | `NEXT_PUBLIC_API_URL` = Function URL without trailing slash; `NEXT_PUBLIC_COGNITO_DOMAIN`, `NEXT_PUBLIC_COGNITO_CLIENT_ID` from `terraform output`; `NODE_VERSION` = `26` |
 
 Preview branches: **None** (Settings → Builds → Branch control). Previews could not reach the API anyway (CORS) and would only spend the 500 free builds a month.
 
-**Security headers.** `pnpm --filter @task-platform/web build` ends with `scripts/write-headers.mjs`, which writes `out/_headers` for Cloudflare Pages: a Content-Security-Policy whose `connect-src` allows only the API origin taken from `NEXT_PUBLIC_API_URL`, `frame-ancestors 'none'` / `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and a one-year immutable cache for `/_next/static/*`. `script-src` keeps `'unsafe-inline'` because the Next.js static export bootstraps with inline scripts and a static host cannot issue nonces; no third-party script source is allowed.
+**Security headers.** `pnpm --filter @task-platform/web build` ends with `scripts/write-headers.mjs`, which writes `out/_headers` for Cloudflare Pages: a Content-Security-Policy whose `connect-src` allows only the API origin (`NEXT_PUBLIC_API_URL`) and the Cognito domain (`NEXT_PUBLIC_COGNITO_DOMAIN`, for the token exchange), `frame-ancestors 'none'` / `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, and a one-year immutable cache for `/_next/static/*`. `script-src` keeps `'unsafe-inline'` because the Next.js static export bootstraps with inline scripts and a static host cannot issue nonces; no third-party script source is allowed.
 
 Then add the Pages URL (for example `https://task-platform.pages.dev`, plus any custom domain) to `cors_allowed_origins` and apply. Preview deployments use different origins (`<hash>.task-platform.pages.dev`), so they are blocked by CORS unless you add them explicitly. That is deliberate: Function URL CORS does not support wildcard subdomains.
 
@@ -363,12 +367,13 @@ Prices below come from the official AWS pricing pages (checked December 2026). T
 | ECR storage      | GB-month of images    | cents    | $0.10/GB-month example rate. The 500 MB/month ECR free tier applies only to new ECR customers for one year. The lifecycle policy keeps 3 images; pulls to Lambda in the same region are free |
 | CloudWatch Logs  | GB ingested + stored  | ~$0      | 5 GB/month free (ingestion, storage, Insights scans). One short line per request and 7-day retention                                                                                         |
 | AWS Budgets      | —                     | $0       | Monitoring and notifications are free                                                                                                                                                        |
+| Cognito          | monthly active users  | $0       | Essentials tier: 10,000 MAU free per month, not limited to 12 months (Google sign-in included). Verification emails use Cognito's built-in sender: free, 50 emails/day                       |
 | MongoDB Atlas M0 | —                     | $0       | 512 MB storage, shared resources, limited connections and throughput, no backups/SLA                                                                                                         |
 | Cloudflare Pages | builds                | $0       | Free plan limits apply (builds per month, files per site)                                                                                                                                    |
 
 **Billing risks:**
 
-- **The public, unauthenticated URL is the main risk.** A flood of requests costs Lambda time and log volume. The account concurrency quota (10) bounds parallelism, but not the total number of requests. Budgets alert, they do not stop spending.
+- **The public URL is the main risk.** Task routes need a token, but anyone can sign up and unauthenticated requests still invoke Lambda (rejected in milliseconds, without a database call). A flood of requests costs Lambda time and log volume. The account concurrency quota (10) bounds parallelism, but not the total number of requests. Budgets alert, they do not stop spending.
 - New accounts (created after 15 July 2025) are on the credit-based free plan: up to $200 credit over 6 months. Check which "always free" allowances your account has.
 - Cold starts add latency and billed time. Check the current Lambda pricing page for how the INIT phase is billed. The app is a single esbuild bundle (no `node_modules` in the image), initialised during the INIT phase, with 1024 MB memory; see [Cold start](#cold-start).
 - Nothing in the stack is always-on: no NAT Gateway, ALB, API Gateway, EC2, RDS, provisioned concurrency or KMS customer keys.
@@ -393,12 +398,14 @@ After `destroy`, nothing billable is left in AWS. The Atlas M0 cluster and Cloud
 **Assumptions**
 
 - Region `eu-north-1`: the AWS account uses the new account experience, where a project is limited to its home Region (`eu-west-1` from the original brief returns AccessDenied; more Regions need "advanced features", which remove the spend limit). Single environment (`prod`), one operator running Terraform from a laptop with local state.
-- Low traffic, a single user group, and no authentication was required.
+- Low traffic. Anyone may sign up; there are no roles or admin users.
 - Atlas M0 is acceptable for availability and durability (no backups on M0).
 
 **Known limitations and unimplemented functionality**
 
-- **No authentication or authorization.** Anyone with the URL can list, create **and delete any** task. No update, pagination, search or multi-user ownership.
+- Tasks are private to their owner; there is no sharing, update, pagination or search. No refresh tokens in the browser: sessions last 60 minutes, then the user signs in again (instant while the Cognito session cookie is valid).
+- Cognito's default email sender is limited to 50 emails a day (sign-up codes, password resets). More needs SES.
+- Google sign-in is optional: it needs a Google OAuth client (`google_client_id` / `TF_VAR_google_client_secret`, redirect URI = `terraform output google_redirect_uri`) and `NEXT_PUBLIC_COGNITO_GOOGLE_ENABLED=true`.
 - **No rate limiting.** Function URLs have no throttling or WAF; only the concurrency quota limits parallelism. Adding AWS WAF needs CloudFront or API Gateway in front (paid).
 - **MongoDB network access:** Atlas M0 does not support private endpoints or VPC peering, and Lambda outside a VPC has no fixed egress IP. A fixed IP would need a VPC + NAT Gateway (about $30+/month), which breaks the cost goal. So the realistic option is an Atlas IP access list entry of **`0.0.0.0/0`**. That means the database is reachable from the internet and protected only by credentials and TLS. Mitigations: a long random password, a database user with `readWrite` on this database only, TLS (default with `mongodb+srv`), and regular credential rotation. This is a deliberate, documented trade-off, not a solved problem. Moving to Atlas M10+ with PrivateLink, or adding a NAT Gateway, removes it at a monthly cost.
 - `DATABASE_URL` is a Lambda environment variable (encrypted at rest with an AWS-managed key, visible to anyone with `lambda:GetFunctionConfiguration`) and is stored in plain text in the local Terraform state. Upgrade path: an SSM Parameter Store SecureString read at cold start.

@@ -63,10 +63,15 @@ describe('Lambda handler (Function URL events)', () => {
     });
   });
 
-  it('applies request validation without touching the database', async () => {
+  it('requires a token for task routes, before validation or the database', async () => {
+    // Real app wiring (Cognito verifier included): no token means no network call and no DB.
     const result = await invoke(functionUrlEvent('POST', '/tasks', { title: '' }));
-    expect(result.statusCode).toBe(400);
-    expect(JSON.parse(String(result.body))).toMatchObject({ message: 'Validation failed' });
+    expect(result.statusCode).toBe(401);
+    expect(JSON.parse(String(result.body))).toEqual({
+      statusCode: 401,
+      error: 'Unauthorized',
+      message: 'Authentication required',
+    });
   });
 
   it('reuses the initialised app across warm invocations', async () => {

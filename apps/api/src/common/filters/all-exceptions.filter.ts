@@ -10,6 +10,7 @@ import { STATUS_CODES } from 'node:http';
 
 import type { ApiErrorResponseDto } from '../../dto/response/api-error.response.dto.js';
 import { DatabaseUnavailableError } from '../errors/database-unavailable.error.js';
+import { IdentityProviderUnavailableError } from '../errors/identity-provider-unavailable.error.js';
 import type { JsonLogger } from '../logging/json-logger.js';
 
 /**
@@ -42,7 +43,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
   }
 
   private toResponse(exception: unknown): ApiErrorResponseDto {
-    if (exception instanceof DatabaseUnavailableError) {
+    if (
+      exception instanceof DatabaseUnavailableError ||
+      exception instanceof IdentityProviderUnavailableError
+    ) {
       return errorBody(HttpStatus.SERVICE_UNAVAILABLE, 'Service temporarily unavailable');
     }
 
