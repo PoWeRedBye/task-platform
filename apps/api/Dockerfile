@@ -14,14 +14,14 @@ ARG LAMBDA_BASE_IMAGE=public.ecr.aws/lambda/nodejs:26@sha256:2d58cedb1f7e8006e03
 FROM ${NODE_BUILD_IMAGE} AS build
 ENV PNPM_HOME=/pnpm \
     PATH=/pnpm:$PATH \
-    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     NEXT_TELEMETRY_DISABLED=1 \
     CHECKPOINT_DISABLE=1
-RUN npm install -g corepack@0.37.0 && corepack enable pnpm
 WORKDIR /repo
 
 # Manifests first so the dependency layer is cached until they change.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# The pnpm version comes from "packageManager" in package.json (single source of truth).
+RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
 COPY libs/tsconfig libs/tsconfig
 COPY libs/eslint-config/package.json libs/eslint-config/
 COPY apps/api/package.json apps/api/
