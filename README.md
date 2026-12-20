@@ -139,7 +139,8 @@ In AWS the function now runs with 1024 MB (more CPU); real numbers are in the `R
 
 ### Prerequisites
 
-- Node.js 26 (`nvm install && nvm use`), Corepack ≥ 0.37 (`npm i -g corepack@latest && corepack enable`). pnpm is pinned via `packageManager`.
+- Node.js 26 (`nvm install && nvm use`).
+- pnpm 12.30.1 (`npm i -g pnpm@12.30.1`), the version in `packageManager` (`package.json`). CI (`pnpm/action-setup`), Cloudflare Pages and the Dockerfile read that field, so update it and reinstall when bumping pnpm.
 - Docker (Desktop) for MongoDB and the Lambda image.
 - GNU Make. On macOS, if `/usr/bin/make` fails with an Xcode error, use `gmake` (`brew install make`) or repair the developer tools with `sudo xcode-select --switch /Library/Developer/CommandLineTools`.
 - Terraform ≥ 1.9 (only for infrastructure work), AWS CLI v2, `jq`.
