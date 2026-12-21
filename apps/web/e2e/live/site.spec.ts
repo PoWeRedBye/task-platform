@@ -3,13 +3,17 @@ import { expect, test } from '@playwright/test';
 /**
  * Smoke test of the deployed site with a real user, after a deploy. The CI job signs the e2e user
  * in through the Cognito admin API and passes the refresh token; the page trades it for a session
- * like after a reload. Tasks it creates start with "[e2e]", which the e2e cleanup removes.
+ * like after a reload. Its task is titled "[e2e <run id>] …", the namespace the e2e cleanup of
+ * this run removes.
  */
 const refreshToken = process.env.E2E_REFRESH_TOKEN ?? '';
 const email = process.env.E2E_EMAIL ?? '';
+const runId = process.env.E2E_RUN_ID ?? '';
 
-if (!refreshToken || !email) {
-  throw new Error('Set E2E_REFRESH_TOKEN and E2E_EMAIL (scripts/e2e-live-browser.sh does)');
+if (!refreshToken || !email || !runId) {
+  throw new Error(
+    'Set E2E_REFRESH_TOKEN, E2E_EMAIL and E2E_RUN_ID (scripts/e2e-live-browser.sh does)',
+  );
 }
 
 test('the live site signs in, manages a task and signs out', async ({ page }) => {
@@ -31,7 +35,7 @@ test('the live site signs in, manages a task and signs out', async ({ page }) =>
   await page.reload();
   await expect(page.getByLabel('Account')).toContainText(email, { timeout: 15_000 });
 
-  const title = `[e2e] browser ${process.env.E2E_RUN_ID ?? String(Date.now())}`;
+  const title = `[e2e ${runId}] browser`;
   await page.getByLabel('New task').fill(title);
   await page.getByRole('button', { name: 'Add task' }).click();
   await expect(page.getByRole('list', { name: 'Tasks' }).getByText(title)).toBeVisible();

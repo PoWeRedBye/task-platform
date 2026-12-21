@@ -2,12 +2,16 @@
 # Runs the Playwright live spec (e2e/live) against the deployed site as the e2e Cognito user.
 # Needs AWS credentials that may read the Lambda configuration and call
 # cognito-idp:AdminInitiateAuth (the GitHub deploy role, or the operator's profile), plus
-# E2E_USERNAME / E2E_PASSWORD. EXPECTED_VERSION (a commit SHA) makes it wait until the site
-# serves that build first; LIVE_URL defaults to the Pages URL.
+# E2E_USERNAME / E2E_PASSWORD. E2E_RUN_ID names the run's data namespace ("[e2e <run id>] …";
+# required in CI, made up for a local run). EXPECTED_VERSION (a commit SHA) makes it wait until
+# the site serves that build first; LIVE_URL defaults to the Pages URL.
 set -euo pipefail
 
 : "${E2E_USERNAME:?E2E_USERNAME is required}"
 : "${E2E_PASSWORD:?E2E_PASSWORD is required}"
+if [ -n "${GITHUB_ACTIONS:-}" ]; then : "${E2E_RUN_ID:?E2E_RUN_ID is required in CI}"; fi
+export E2E_RUN_ID="${E2E_RUN_ID:-local-$(date +%s)-$RANDOM}"
+echo "run [e2e $E2E_RUN_ID]"
 function_name="${FUNCTION_NAME:-task-platform-prod-api}"
 export LIVE_URL="${LIVE_URL:-https://task-platform.pages.dev}"
 

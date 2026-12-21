@@ -112,7 +112,7 @@ e2e-web: ## Browser tests (Playwright): production web build with its CSP agains
 	pnpm --filter @task-platform/web e2e
 
 .PHONY: e2e-web-live
-e2e-web-live: ## Browser check of the deployed site as the e2e user (needs aws-login, E2E_USERNAME, E2E_PASSWORD)
+e2e-web-live: ## Browser check of the deployed site as the e2e user (needs aws-login, E2E_USERNAME, E2E_PASSWORD; E2E_RUN_ID optional)
 	apps/web/scripts/e2e-live-browser.sh
 
 .PHONY: format
@@ -172,9 +172,15 @@ terraform-plan: ## Plan against the real account (needs aws-login, terraform.tfv
 	terraform -chdir=$(TF_DIR) plan -input=false -out=$(TF_PLAN)
 
 .PHONY: e2e-live
-e2e-live: ## End-to-end check of the deployed API as the e2e users (AWS_PROFILE; E2E_* credentials in apps/api/.env)
+e2e-live: ## End-to-end check of the deployed API as both e2e users (AWS_PROFILE; E2E_USERNAME, E2E_PASSWORD, E2E_OTHER_USERNAME, E2E_OTHER_PASSWORD in apps/api/.env)
 	@set -a; . apps/api/.env; set +a; \
 	AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=eu-north-1 apps/api/scripts/e2e-live.sh
+
+.PHONY: e2e-live-cleanup
+e2e-live-cleanup: ## Delete the tasks of one e2e run, e.g. a failed CI run: make e2e-live-cleanup E2E_RUN_ID=<run id>-<attempt>
+	@test -n "$(E2E_RUN_ID)" || { echo "E2E_RUN_ID is required (CI: <GitHub run id>-<attempt>)"; exit 2; }
+	@set -a; . apps/api/.env; set +a; \
+	E2E_RUN_ID=$(E2E_RUN_ID) AWS_PROFILE=$(AWS_PROFILE) AWS_REGION=eu-north-1 apps/api/scripts/e2e-live.sh --cleanup
 
 .PHONY: api-status
 api-status: ## Show whether the flood kill switch has switched the API off (reserved concurrency 0)

@@ -320,8 +320,16 @@ jobs:
             if [ -z "${!name}" ]; then echo "::error::Missing environment variable $name (set it in the GitHub 'production' environment)"; exit 1; fi
           done
           if [ -z "$AWS_DEPLOY_ROLE_ARN" ]; then echo "::error::Missing AWS_DEPLOY_ROLE_ARN"; exit 1; fi
+          # The live e2e check is part of every deploy: without its two test users nothing is deployed.
+          for name in E2E_USERNAME E2E_PASSWORD E2E_OTHER_USERNAME E2E_OTHER_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing secret $name (set it in the GitHub 'production' environment)"; exit 1; fi
+          done
         env:
           AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
+          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -363,12 +371,10 @@ jobs:
           E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
           E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
           E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-        run: |
-          if [ -z "$E2E_USERNAME" ] || [ -z "$E2E_PASSWORD" ]; then
-            echo "::warning::E2E_USERNAME/E2E_PASSWORD secrets are not set; skipping the e2e check"; exit 0
-          fi
-          apps/api/scripts/e2e-live.sh
+        run: apps/api/scripts/e2e-live.sh
       # Never leave test tasks behind, even when the check or the deploy failed half-way.
+      # Only this run's namespace ("[e2e <run id>-<attempt>] …"). A failed cleanup only warns: it
+      # must not trigger the rollback of an image that passed its checks.
       - name: Remove e2e test data
         if: always() && env.IMAGE_URI != ''
         env:
@@ -376,9 +382,8 @@ jobs:
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
           E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
           E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
-        run: |
-          if [ -z "$E2E_USERNAME" ]; then exit 0; fi
-          apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"
       - name: Roll back to the previous image
         # Also when the job is cancelled or times out: the new image must not stay live unchecked.
         if: (failure() || cancelled()) && env.PREVIOUS_IMAGE_URI != ''
@@ -414,6 +419,16 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           prepare: 'false'
+      - name: Check e2e configuration
+        env:
+          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
+          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
+          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
+          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
+        run: |
+          for name in E2E_USERNAME E2E_PASSWORD E2E_OTHER_USERNAME E2E_OTHER_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing secret $name (set it in the GitHub 'production' environment)"; exit 1; fi
+          done
       - name: Install Chromium
         run: pnpm --filter @task-platform/web exec playwright install --with-deps chromium
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
@@ -428,11 +443,7 @@ jobs:
           E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
           EXPECTED_VERSION: ${{ github.sha }}
           CI: 'true'
-        run: |
-          if [ -z "$E2E_USERNAME" ] || [ -z "$E2E_PASSWORD" ]; then
-            echo "::warning::E2E_USERNAME/E2E_PASSWORD secrets are not set; skipping the browser check"; exit 0
-          fi
-          apps/web/scripts/e2e-live-browser.sh
+        run: apps/web/scripts/e2e-live-browser.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -440,11 +451,13 @@ jobs:
           path: apps/web/playwright-report
           retention-days: 7
       # Never leave test tasks behind (the spec deletes its task, this covers a failure half-way).
+      # Only this run's namespace: the same E2E_RUN_ID as the check above.
       - name: Remove e2e test data
         if: always()
         env:
           E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
           E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-        run: |
-          if [ -z "$E2E_USERNAME" ]; then exit 0; fi
-          apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"
+          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
+          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"

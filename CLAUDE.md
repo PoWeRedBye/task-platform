@@ -84,6 +84,7 @@ Run `nvm use` first. Use `make` (or `gmake` if the system make is broken).
 - Backend coverage threshold 80% (statements/branches/functions/lines) enforced in `apps/api/jest.config.mjs`. Do not lower it or add exclusions to pass; only generated code and `main.ts` are excluded.
 - Unit tests never need MongoDB: mock `TasksRepository` / Prisma delegates; HTTP tests use `test/support/fakes.ts` `InMemoryTasksRepository`.
 - Web coverage threshold is also 80 % (`apps/web/jest.config.mjs`).
+- Live e2e after deploy (`apps/api/scripts/e2e-live.sh`, `apps/web/e2e/live`) needs both Cognito test users (`E2E_USERNAME`/`E2E_PASSWORD`, `E2E_OTHER_USERNAME`/`E2E_OTHER_PASSWORD`); missing credentials fail the job, never skip it. Every task of a run is titled `[e2e <E2E_RUN_ID>] …` (CI: `<run id>-<attempt>`), and cleanup deletes only that namespace: never widen it to all `[e2e` tasks. Isolation is checked in both directions.
 - User-visible flows that cross the browser (redirects, storage, CSP, headers) get a Playwright test in `apps/web/e2e`; every test there fails on a CSP violation or uncaught error. Browser tests never call real services; the live spec (`e2e/live`) runs only after a deploy.
 - ESLint includes `eslint-plugin-sonarjs` recommended ("Sonar way", cognitive complexity ≤ 15): fix findings by simplifying code, do not disable rules.
 - No `any`, no disabled tests, no broad `eslint-disable`.
