@@ -18,6 +18,18 @@ export const conventionRules = {
       selector: "ExportSpecifier[exportKind='type']",
       message: "Export types on a separate line: `export type { X } from '…'`.",
     },
+    // A test that does not run must never look like a pass. sonarjs already rejects .skip, x… and
+    // .only; these are the remaining ways (Jest it.todo, Playwright test.fixme and test.describe.*).
+    {
+      selector:
+        'MemberExpression[object.name=/^(it|test|describe)$/][property.name=/^(todo|fixme)$/]',
+      message: 'Do not commit tests that do not run (todo/fixme): write the test or remove it.',
+    },
+    {
+      selector:
+        "MemberExpression[object.object.name='test'][object.property.name='describe'][property.name=/^(skip|fixme|only)$/]",
+      message: 'Do not commit skipped or focused Playwright suites.',
+    },
   ],
   // `_name` marks a parameter or binding that is unused on purpose.
   '@typescript-eslint/no-unused-vars': [

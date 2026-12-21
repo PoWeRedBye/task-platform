@@ -16,7 +16,7 @@ function_name="${FUNCTION_NAME:-task-platform-prod-api}"
 export LIVE_URL="${LIVE_URL:-https://task-platform.pages.dev}"
 
 # Cloudflare Pages builds on its own; wait (up to 10 minutes) until it serves this commit. If it
-# never does (e.g. no web change triggered a build), test the build that is live.
+# never does, fail: testing an older build would report this commit green without checking it.
 if [ -n "${EXPECTED_VERSION:-}" ]; then
   for _ in $(seq 1 40); do
     live=$(curl -fsS "$LIVE_URL/version.txt?ts=$(date +%s)" 2>/dev/null || true)
@@ -24,8 +24,10 @@ if [ -n "${EXPECTED_VERSION:-}" ]; then
     sleep 15
   done
   if [ "$live" != "$EXPECTED_VERSION" ]; then
-    echo "::warning::$LIVE_URL serves version '${live:-unknown}', not $EXPECTED_VERSION; testing it anyway"
+    echo "::error::$LIVE_URL serves version '${live:-unknown}', not $EXPECTED_VERSION after 10 minutes (Cloudflare Pages build failed or is late)"
+    exit 1
   fi
+  echo "$LIVE_URL serves $EXPECTED_VERSION"
 fi
 
 config=$(aws lambda get-function-configuration --function-name "$function_name" \

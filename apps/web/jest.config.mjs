@@ -6,6 +6,10 @@ const createJestConfig = nextJest({ dir: import.meta.dirname });
 /** @type {import('jest').Config} */
 const config = {
   testEnvironment: 'jsdom',
+  // In CI the log lists every test with its result, not only the files, and in GitHub Actions
+  // each failed test is also an annotation on the run.
+  verbose: Boolean(process.env.CI),
+  reporters: process.env.GITHUB_ACTIONS ? ['default', 'github-actions'] : ['default'],
   setupFiles: ['<rootDir>/jest.env.ts'],
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   moduleNameMapper: { '^@/(.*)$': '<rootDir>/src/$1', '^@test/(.*)$': '<rootDir>/test/$1' },

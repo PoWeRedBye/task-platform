@@ -20,8 +20,11 @@ const isCi = Boolean(process.env.CI);
 export default defineConfig({
   testDir: 'e2e',
   forbidOnly: isCi,
-  retries: isCi ? 1 : 0,
-  reporter: isCi ? [['github'], ['html', { open: 'never' }]] : 'list',
+  // No retries: a test that fails once fails the run, it is never reported green as "flaky".
+  retries: 0,
+  // In CI: every test with ✓/✘ in the log (list), failures as annotations (github), and the
+  // HTML report that the jobs upload on failure.
+  reporter: isCi ? [['list'], ['github'], ['html', { open: 'never' }]] : 'list',
   use: { trace: 'retain-on-failure' },
   projects: [
     {
@@ -32,7 +35,6 @@ export default defineConfig({
     {
       name: 'live',
       testMatch: 'live/**/*.spec.ts',
-      retries: 0,
       use: {
         ...devices['Desktop Chrome'],
         baseURL: process.env.LIVE_URL ?? 'https://task-platform.pages.dev',

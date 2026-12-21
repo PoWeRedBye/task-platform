@@ -107,7 +107,10 @@ check('lists the new task newest first', async () => {
 check('another user does not see the task', async () => {
   const list = await call('GET', '/tasks', { as: otherToken });
   assert.equal(list.status, 200);
-  assert.ok(!list.body.some((task) => task.id === state.task.id));
+  assert.ok(
+    !list.body.some((task) => task.id === state.task.id),
+    "the other user's list contains the first user's task",
+  );
 });
 
 check('another user cannot delete the task (404, task survives)', async () => {
@@ -135,14 +138,14 @@ check(
     const list = await call('GET', '/tasks');
     assert.ok(
       !list.body.some((task) => task.id === theirs.body.id),
-      'not listed for the first user',
+      "the first user's list contains the other user's task",
     );
     const attempt = await call('DELETE', `/tasks/${theirs.body.id}`);
     assert.equal(attempt.status, 404);
     const own = await call('GET', '/tasks', { as: otherToken });
     assert.ok(
       own.body.some((task) => task.id === theirs.body.id),
-      'the other user still has the task',
+      'the other user lost their task after the first user tried to delete it',
     );
     const removed = await call('DELETE', `/tasks/${theirs.body.id}`, { as: otherToken });
     assert.equal(removed.status, 204);
@@ -162,28 +165,97 @@ check('deletes the task, then reports it as gone', async () => {
   const again = await call('DELETE', `/tasks/${state.task.id}`);
   assert.equal(again.status, 404);
   const list = await call('GET', '/tasks');
-  assert.ok(!list.body.some((task) => task.id === state.task.id));
+  assert.ok(
+    !list.body.some((task) => task.id === state.task.id),
+    'the deleted task is still listed',
+  );
 });
 
 console.log(`run ${NAMESPACE}`);
 if (cleanupOnly) {
   await cleanup();
 } else {
-  let failed = 0;
-  try {
-    for (const { name, fn } of checks) {
-      try {
-        await fn();
-        console.log(`ok   ${name}`);
-      } catch (error) {
-        failed += 1;
-        console.log(`FAIL ${name}: ${error.message}`);
-        break; // later checks depend on earlier ones
-      }
+  process.exitCode = await runChecks();
+}
+
+/**
+ * Runs the checks in order and reports every one of them: passed, failed, or not run because an
+ * earlier check failed (later checks depend on earlier ones). The run passes only if every check
+ * ran and passed and the cleanup succeeded. In GitHub Actions each failure is also an error
+ * annotation, and the results are a table in the job summary.
+ */
+async function runChecks() {
+  const results = [];
+  let stopped = false;
+  for (const { name, fn } of checks) {
+    if (stopped) {
+      results.push({ name, status: 'not run' });
+      continue;
     }
-  } finally {
-    await cleanup();
+    try {
+      await fn();
+      results.push({ name, status: 'passed' });
+    } catch (error) {
+      results.push({ name, status: 'failed', detail: firstLine(error) });
+      stopped = true;
+    }
   }
-  console.log(failed ? 'e2e failed' : `e2e passed (${checks.length} checks)`);
-  process.exitCode = failed ? 1 : 0;
+
+  let cleanupError = null;
+  try {
+    await cleanup();
+  } catch (error) {
+    cleanupError = firstLine(error);
+  }
+
+  const label = { passed: 'PASS   ', failed: 'FAIL   ', 'not run': 'NOT RUN' };
+  for (const { name, status, detail } of results) {
+    console.log(`${label[status]} ${name}${detail ? `: ${detail}` : ''}`);
+    if (status === 'failed') annotate('error', `e2e check failed: ${name}: ${detail}`);
+  }
+  if (cleanupError) {
+    console.log(`FAIL    cleanup: ${cleanupError}`);
+    annotate('error', `e2e cleanup failed: ${cleanupError}`);
+  }
+
+  const count = (status) => results.filter((result) => result.status === status).length;
+  const ok = count('passed') === checks.length && checks.length > 0 && !cleanupError;
+  const summary = `${count('passed')} passed, ${count('failed')} failed, ${count('not run')} not run, of ${checks.length} checks${cleanupError ? '; cleanup failed' : ''}`;
+  console.log(`e2e ${ok ? 'passed' : 'FAILED'}: ${summary}`);
+  await writeJobSummary(results, ok, summary);
+  return ok ? 0 : 1;
+}
+
+/** The error message on one line (assert messages span several), at most 300 characters. */
+function firstLine(error) {
+  const text = String(error instanceof Error ? error.message : error);
+  return text.replaceAll(/\s+/g, ' ').trim().slice(0, 300);
+}
+
+function annotate(level, message) {
+  if (process.env.GITHUB_ACTIONS) console.log(`::${level}::${message.replaceAll('\n', ' ')}`);
+}
+
+async function writeJobSummary(results, ok, summary) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (!file) return;
+  const icon = { passed: '✅', failed: '❌', 'not run': '⏭️' };
+  const rows = results.map(
+    ({ name, status, detail }) =>
+      `| ${icon[status]} ${status} | ${name} | ${(detail ?? '').replaceAll('|', '\\|')} |`,
+  );
+  const { appendFile } = await import('node:fs/promises');
+  await appendFile(
+    file,
+    [
+      `### Live API e2e ${NAMESPACE}: ${ok ? 'passed' : 'FAILED'}`,
+      '',
+      summary,
+      '',
+      '| Result | Check | Detail |',
+      '| --- | --- | --- |',
+      ...rows,
+      '',
+    ].join('\n'),
+  );
 }
