@@ -38,8 +38,6 @@ const envSchema = z.object({
     .string({ error: 'COGNITO_CLIENT_ID is required' })
     .check(z.regex(/^[A-Za-z0-9]{1,128}$/, { error: 'COGNITO_CLIENT_ID must be alphanumeric' })),
   LOG_LEVEL: z._default(z.enum(['debug', 'info', 'warn', 'error']), 'info'),
-  /** Upper bound on rows returned by GET /tasks, protects memory and response size. */
-  TASKS_LIST_LIMIT: z._default(integer(1, 10_000), 1000),
   /** Emits Prisma query timings at debug level when true. */
   PRISMA_LOG_QUERIES: z._default(booleanFromString, false),
 });

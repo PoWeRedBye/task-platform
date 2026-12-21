@@ -11,6 +11,7 @@ import {
   fakeApiClient,
   jsonReply,
   makeTask,
+  page,
   testAuthConfig,
   tokenReply,
 } from '@test/support/fixtures';
@@ -51,7 +52,7 @@ beforeEach(() => {
   navigateMock.mockReset();
   fetchMock.mockReset();
   globalThis.fetch = fetchMock;
-  client = fakeApiClient({ listTasks: jest.fn().mockResolvedValue([makeTask('1', 'Mine')]) });
+  client = fakeApiClient({ listTasks: jest.fn().mockResolvedValue(page([makeTask('1', 'Mine')])) });
   createApiClientMock.mockReset().mockReturnValue(client);
 });
 

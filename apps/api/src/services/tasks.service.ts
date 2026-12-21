@@ -1,20 +1,27 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 
-import type { AppConfig } from '../env-config.js';
-import { APP_CONFIG } from '../env-config.js';
-import type { AuthenticatedUser, CreateTaskInput, Task } from '../interfaces/index.js';
+import type {
+  AuthenticatedUser,
+  CreateTaskInput,
+  Task,
+  TaskPage,
+  TaskPageQuery,
+} from '../interfaces/index.js';
 import { TasksRepository } from '../repository/index.js';
 
 @Injectable()
 export class TasksService {
-  constructor(
-    private readonly repository: TasksRepository,
-    @Inject(APP_CONFIG) private readonly config: AppConfig,
-  ) {}
+  constructor(private readonly repository: TasksRepository) {}
 
-  /** Lists the user's tasks newest first, capped by TASKS_LIST_LIMIT to bound response size. */
-  async list(user: AuthenticatedUser): Promise<Task[]> {
-    return this.repository.findMany(user.id, this.config.TASKS_LIST_LIMIT);
+  /** One page of the user's tasks, newest first, with the cursor of the next page if any. */
+  async list(user: AuthenticatedUser, query: TaskPageQuery): Promise<TaskPage> {
+    // One task more than asked tells whether another page follows, without a count query.
+    const found = await this.repository.findPage(user.id, { ...query, limit: query.limit + 1 });
+    const items = found.slice(0, query.limit);
+    const last = items.at(-1);
+    const next =
+      found.length > query.limit && last ? { createdAt: last.createdAt, id: last.id } : null;
+    return { items, next };
   }
 
   async create(user: AuthenticatedUser, input: CreateTaskInput): Promise<Task> {

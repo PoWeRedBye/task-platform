@@ -191,3 +191,26 @@ test('after a create the list is fetched again and shows tasks added elsewhere',
   const list = page.getByRole('list', { name: 'Tasks' });
   await expect(list.getByRole('listitem')).toHaveText([/From the laptop/, /From the phone/]);
 });
+
+test('older tasks load page by page, 20 at a time, through the exposed cursor header', async ({
+  page,
+  backend,
+}) => {
+  backend.tasks = Array.from({ length: 25 }, (_unused, index) => ({
+    id: `task-${String(index)}`,
+    title: `Task ${String(index)}`,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 60 - index)).toISOString(),
+  }));
+  await signIn(page);
+
+  const items = page.getByRole('list', { name: 'Tasks' }).getByRole('listitem');
+  await expect(items).toHaveCount(20);
+  // The total is unknown while more pages exist.
+  await expect(page.getByRole('heading', { name: 'My tasks', exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Load more' }).click();
+  await expect(items).toHaveCount(25);
+  await expect(items.last()).toContainText('Task 24');
+  await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'My tasks (25)' })).toBeVisible();
+});

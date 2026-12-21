@@ -1,42 +1,72 @@
 import { jest } from '@jest/globals';
 
-import { TEST_ENV } from '../../test/support/test-env.js';
-import { loadConfig } from '../env-config.js';
 import type { AuthenticatedUser, Task } from '../interfaces/index.js';
 import type { TasksRepository } from '../repository/index.js';
 import { TasksService } from './tasks.service.js';
 
 const user: AuthenticatedUser = { id: 'user-sub-1' };
 
-const task: Task = {
-  id: '65f000000000000000000001',
-  title: 'Write tests',
-  createdAt: new Date('2026-01-01T00:00:00Z'),
-};
+function makeTask(n: number): Task {
+  return {
+    id: `65f0000000000000000000${String(n).padStart(2, '0')}`,
+    title: `Task ${String(n)}`,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 60 - n)),
+  };
+}
 
-function setup(limit = '25') {
+const task = makeTask(1);
+
+function setup() {
   const repository = {
-    findMany: jest.fn<TasksRepository['findMany']>(),
+    findPage: jest.fn<TasksRepository['findPage']>(),
     create: jest.fn<TasksRepository['create']>(),
     delete: jest.fn<TasksRepository['delete']>(),
   };
-  const config = loadConfig({ ...TEST_ENV, TASKS_LIST_LIMIT: limit });
-  return { repository, service: new TasksService(repository, config) };
+  return { repository, service: new TasksService(repository) };
 }
 
 describe('TasksService', () => {
-  it("lists the user's tasks using the configured limit", async () => {
-    const { repository, service } = setup('25');
-    repository.findMany.mockResolvedValue([task]);
+  it('asks for one task more than the page to learn whether another page follows', async () => {
+    const { repository, service } = setup();
+    const after = { createdAt: new Date('2026-02-01T00:00:00Z'), id: '65f0000000000000000000ff' };
+    repository.findPage.mockResolvedValue([]);
 
-    await expect(service.list(user)).resolves.toEqual([task]);
-    expect(repository.findMany).toHaveBeenCalledWith(user.id, 25);
+    await service.list(user, { limit: 2, after });
+
+    expect(repository.findPage).toHaveBeenCalledWith(user.id, { limit: 3, after });
   });
 
-  it('returns an empty list when there are no tasks', async () => {
+  it('returns a full page with the cursor of its last task when more tasks follow', async () => {
     const { repository, service } = setup();
-    repository.findMany.mockResolvedValue([]);
-    await expect(service.list(user)).resolves.toEqual([]);
+    repository.findPage.mockResolvedValue([makeTask(1), makeTask(2), makeTask(3)]);
+
+    await expect(service.list(user, { limit: 2, after: null })).resolves.toEqual({
+      items: [makeTask(1), makeTask(2)],
+      next: { createdAt: makeTask(2).createdAt, id: makeTask(2).id },
+    });
+  });
+
+  it.each([
+    ['exactly fills the page', 2],
+    ['is shorter than the page', 1],
+  ])('returns no cursor when the last page %s', async (_case, found) => {
+    const { repository, service } = setup();
+    const tasks = [makeTask(1), makeTask(2)].slice(0, found);
+    repository.findPage.mockResolvedValue(tasks);
+
+    await expect(service.list(user, { limit: 2, after: null })).resolves.toEqual({
+      items: tasks,
+      next: null,
+    });
+  });
+
+  it('returns an empty page when there are no tasks', async () => {
+    const { repository, service } = setup();
+    repository.findPage.mockResolvedValue([]);
+    await expect(service.list(user, { limit: 20, after: null })).resolves.toEqual({
+      items: [],
+      next: null,
+    });
   });
 
   it('creates a task owned by the user with the validated title only', async () => {

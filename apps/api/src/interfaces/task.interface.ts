@@ -15,3 +15,21 @@ export interface NewTask {
   ownerId: string;
   title: string;
 }
+
+/** Where the next page starts: the newest-first position of the last task of the previous page. */
+export interface TaskCursor {
+  createdAt: Date;
+  id: string;
+}
+
+/** One page request: at most `limit` tasks, starting after `after` (null: the first page). */
+export interface TaskPageQuery {
+  limit: number;
+  after: TaskCursor | null;
+}
+
+/** One page of tasks, newest first, and the cursor of the next page (null: this is the last one). */
+export interface TaskPage {
+  items: Task[];
+  next: TaskCursor | null;
+}

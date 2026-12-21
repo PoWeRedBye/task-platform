@@ -28,7 +28,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List the caller's tasks, newest first */
+    /** One page of the caller's tasks, newest first */
     get: operations['listTasks'];
     put?: never;
     /** Create a task */
@@ -137,7 +137,12 @@ export interface operations {
   };
   listTasks: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Page size. */
+        limit?: number;
+        /** @description The `X-Next-Cursor` header of the previous page. Omit it for the first page. */
+        cursor?: string;
+      };
       header?: never;
       path?: never;
       cookie?: never;
@@ -146,10 +151,21 @@ export interface operations {
     responses: {
       200: {
         headers: {
+          /** @description Cursor of the next page (pass it as `cursor`). Absent on the last page. Sent in a header so the body stays a plain array of tasks. */
+          'x-next-cursor'?: string;
           [name: string]: unknown;
         };
         content: {
           'application/json': components['schemas']['TaskResponseDto'][];
+        };
+      };
+      /** @description Invalid limit or cursor */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApiErrorResponseDto'];
         };
       };
       /** @description Missing, invalid or expired access token */

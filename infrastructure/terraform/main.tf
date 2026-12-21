@@ -168,7 +168,6 @@ resource "aws_lambda_function" "api" {
       LOG_LEVEL = "info"
       # Only the name: the app reads the SecureString at cold start (apps/api/src/database).
       DATABASE_URL_PARAMETER = aws_ssm_parameter.database_url.name
-      TASKS_LIST_LIMIT       = "1000"
       COGNITO_USER_POOL_ID   = aws_cognito_user_pool.users.id
       COGNITO_CLIENT_ID      = aws_cognito_user_pool_client.web.id
     }
@@ -203,7 +202,7 @@ resource "aws_lambda_function_url" "api" {
     allow_methods = ["GET", "POST", "DELETE"]
     allow_headers = ["authorization", "content-type"]
     # Lets the web app read the request id and show it with server errors.
-    expose_headers = ["x-request-id"]
+    expose_headers = ["x-request-id", "x-next-cursor"]
     max_age        = 3600
   }
 }

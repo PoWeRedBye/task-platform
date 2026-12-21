@@ -30,7 +30,7 @@ describe('API (e2e, in-memory repository)', () => {
     verifier = new FakeAccessTokenVerifier();
     logs = captureLogs();
     const logger = new JsonLogger('info');
-    const config = loadConfig({ ...TEST_ENV, TASKS_LIST_LIMIT: '2' });
+    const config = loadConfig(TEST_ENV);
 
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.forRoot(config, logger)],
@@ -79,12 +79,50 @@ describe('API (e2e, in-memory repository)', () => {
     expect(list.body).toEqual([created.body]);
   });
 
-  it('GET /tasks returns newest first and respects TASKS_LIST_LIMIT', async () => {
-    for (const title of ['one', 'two', 'three']) {
+  it('GET /tasks pages through all tasks newest first, each exactly once', async () => {
+    for (const title of ['one', 'two', 'three', 'four', 'five']) {
       await api().post('/tasks').send({ title }).expect(201);
     }
-    const list = await api().get('/tasks').expect(200);
-    expect((list.body as { title: string }[]).map((task) => task.title)).toEqual(['three', 'two']);
+    const pages: string[][] = [];
+    let cursor: string | undefined;
+    do {
+      const query: Record<string, string> = cursor ? { limit: '2', cursor } : { limit: '2' };
+      const page = await api().get('/tasks').query(query).expect(200);
+      pages.push((page.body as { title: string }[]).map((task) => task.title));
+      cursor = page.headers['x-next-cursor'];
+    } while (cursor);
+
+    expect(pages).toEqual([['five', 'four'], ['three', 'two'], ['one']]);
+  });
+
+  it('GET /tasks returns 20 tasks by default and no cursor on the last page', async () => {
+    for (let n = 0; n < 21; n += 1) {
+      await api()
+        .post('/tasks')
+        .send({ title: `task ${String(n)}` })
+        .expect(201);
+    }
+    const first = await api().get('/tasks').expect(200);
+    expect(first.body).toHaveLength(20);
+    const last = await api()
+      .get('/tasks')
+      .query({ cursor: first.headers['x-next-cursor'] as string })
+      .expect(200);
+    expect(last.body).toEqual([expect.objectContaining({ title: 'task 0' })]);
+    expect(last.headers['x-next-cursor']).toBeUndefined();
+  });
+
+  it.each([
+    ['a limit of 0', { limit: '0' }, 'limit'],
+    ['a limit above 100', { limit: '101' }, 'limit'],
+    ['a forged cursor', { cursor: 'forged' }, 'cursor'],
+  ])('GET /tasks rejects %s with 400', async (_label, query, path) => {
+    const response = await api().get('/tasks').query(query).expect(400);
+    expect(response.body).toMatchObject({
+      statusCode: 400,
+      message: 'Validation failed',
+      issues: [expect.objectContaining({ path })],
+    });
   });
 
   it.each([
@@ -224,6 +262,19 @@ describe('API (e2e, in-memory repository)', () => {
       const alice = await api('alice').get('/tasks').expect(200);
       expect((alice.body as { title: string }[]).map((task) => task.title)).toEqual(['alice task']);
       const bob = await api('bob').get('/tasks').expect(200);
+      expect((bob.body as { title: string }[]).map((task) => task.title)).toEqual(['bob task']);
+    });
+
+    it("a cursor from another user's list still pages only the caller's own tasks", async () => {
+      // Bob's task is older than the cursor, so the cursor position is valid for his list too.
+      await api('bob').post('/tasks').send({ title: 'bob task' }).expect(201);
+      for (const title of ['alice 1', 'alice 2']) {
+        await api('alice').post('/tasks').send({ title }).expect(201);
+      }
+      const alicePage = await api('alice').get('/tasks').query({ limit: '1' }).expect(200);
+      const cursor = alicePage.headers['x-next-cursor'] as string;
+
+      const bob = await api('bob').get('/tasks').query({ cursor }).expect(200);
       expect((bob.body as { title: string }[]).map((task) => task.title)).toEqual(['bob task']);
     });
 

@@ -33,7 +33,8 @@ variables {
   github_oidc_subject_prefix  = null
   cognito_domain_prefix       = null
   auth_extra_origins          = ["http://localhost:3001"]
-  cognito_deletion_protection = false
+  cognito_deletion_protection = true
+  alarm_p95_duration_ms       = 2000
   google_client_id            = ""
   google_client_secret        = ""
   image_tag                   = "0123456789abcdef0123456789abcdef01234567"
@@ -115,7 +116,7 @@ run "defaults_are_low_cost_and_locked_down" {
     error_message = "CORS must only allow the configured frontend origin."
   }
   assert {
-    condition     = length(aws_sns_topic.alarms) == 0 && length(aws_cloudwatch_metric_alarm.invocations_spike) == 0
+    condition     = length(aws_sns_topic.alarms) == 0 && length(aws_cloudwatch_metric_alarm.invocations_spike) == 0 && length(aws_cloudwatch_metric_alarm.throttles) == 0 && length(aws_cloudwatch_metric_alarm.latency) == 0
     error_message = "No alarms without an alert email."
   }
   assert {
@@ -149,6 +150,14 @@ run "optional_resources_can_be_toggled" {
   assert {
     condition     = length(aws_cloudwatch_metric_alarm.invocations_spike) == 1 && length(aws_cloudwatch_metric_alarm.function_errors) == 1
     error_message = "Both alarms should be created when an email is set."
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.throttles[0].metric_name == "Throttles" && aws_cloudwatch_metric_alarm.throttles[0].threshold == 0
+    error_message = "Any throttled request emails."
+  }
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.latency[0].extended_statistic == "p95" && aws_cloudwatch_metric_alarm.latency[0].threshold == 2000 && aws_cloudwatch_metric_alarm.latency[0].evaluation_periods == 3 && aws_cloudwatch_metric_alarm.latency[0].datapoints_to_alarm == 3
+    error_message = "The latency alarm emails on p95 above 2000 ms for 15 minutes."
   }
   assert {
     condition     = aws_sns_topic_subscription.alarms_email[0].endpoint == "alerts@example.com" && aws_cloudwatch_metric_alarm.invocations_spike[0].threshold == 1000
@@ -238,6 +247,10 @@ run "cognito_defaults_are_free_tier_and_public_client" {
   assert {
     condition     = aws_cognito_user_pool.users.user_pool_tier == "ESSENTIALS"
     error_message = "Essentials has a 10,000 MAU free tier; Plus has none."
+  }
+  assert {
+    condition     = aws_cognito_user_pool.users.deletion_protection == "ACTIVE"
+    error_message = "The user pool holds every account: it is protected from deletion by default."
   }
   assert {
     condition     = aws_cognito_user_pool.users.admin_create_user_config[0].allow_admin_create_user_only == false

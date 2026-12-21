@@ -51,14 +51,31 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
     'access-control-allow-origin': appOrigin,
     'access-control-allow-headers': 'authorization, content-type',
     'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-    'access-control-expose-headers': 'x-request-id',
+    // Same as the Function URL CORS in Terraform: without it the app cannot read the cursor.
+    'access-control-expose-headers': 'x-request-id, x-next-cursor',
   };
-  const json = (route: Route, status: number, body?: unknown) =>
+  const json = (route: Route, status: number, body?: unknown, headers = {}) =>
     route.fulfill({
       status,
-      headers: { ...cors, 'content-type': 'application/json', 'x-request-id': 'e2e-request' },
+      headers: {
+        ...cors,
+        ...headers,
+        'content-type': 'application/json',
+        'x-request-id': 'e2e-request',
+      },
       body: body === undefined ? '' : JSON.stringify(body),
     });
+
+  /** GET /tasks like the API: pages of `limit` (default 20), cursor in x-next-cursor. */
+  function listPage(route: Route, url: URL): Promise<void> {
+    const limit = Number(url.searchParams.get('limit') ?? '20');
+    const cursor = url.searchParams.get('cursor');
+    const start = cursor ? backend.tasks.findIndex((task) => task.id === cursor) + 1 : 0;
+    const tasks = backend.tasks.slice(start, start + limit);
+    const more = start + limit < backend.tasks.length;
+    const last = tasks.at(-1);
+    return json(route, 200, tasks, more && last ? { 'x-next-cursor': last.id } : {});
+  }
 
   function issueTokens(): Record<string, unknown> {
     issued += 1;
@@ -76,7 +93,8 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
 
   async function api(route: Route, request: Request): Promise<void> {
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    const path = new URL(request.url()).pathname;
+    const url = new URL(request.url());
+    const path = url.pathname;
     if (path === '/health') return json(route, 200, { status: 'ok', uptime: 1 });
 
     const token = request.headers().authorization?.replace(/^Bearer /, '') ?? '';
@@ -84,7 +102,7 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
       backend.rejectNextApiRequest = false;
       return json(route, 401, { statusCode: 401, error: 'Unauthorized', message: 'Invalid token' });
     }
-    if (path === '/tasks' && request.method() === 'GET') return json(route, 200, backend.tasks);
+    if (path === '/tasks' && request.method() === 'GET') return listPage(route, url);
     if (request.method() === 'POST' || request.method() === 'DELETE') {
       backend.writes.push(`${request.method()} ${path}`);
       await new Promise((resolve) => setTimeout(resolve, backend.writeDelayMs));

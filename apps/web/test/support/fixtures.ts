@@ -1,7 +1,7 @@
 import type { HealthResponse, TaskDto } from '@task-platform/api-types-generator';
 import { HealthStatus } from '@task-platform/api-types-generator';
 
-import type { ApiClient } from '@/lib/api-client';
+import type { ApiClient, TaskPage } from '@/lib/api-client';
 import type { AuthConfig } from '@/lib/auth-config';
 
 /** Same values as jest.env.ts. */
@@ -15,10 +15,15 @@ export function makeTask(id: string, title: string): TaskDto {
   return { id, title, createdAt: '2026-01-01T10:00:00.000Z' };
 }
 
+/** One page of tasks as `listTasks` returns it (the last page unless a cursor is given). */
+export function page(tasks: TaskDto[], nextCursor: string | null = null): TaskPage {
+  return { tasks, nextCursor };
+}
+
 export function fakeApiClient(overrides: Partial<ApiClient> = {}): jest.Mocked<ApiClient> {
   return {
     getHealth: jest.fn().mockResolvedValue(healthy),
-    listTasks: jest.fn().mockResolvedValue([]),
+    listTasks: jest.fn().mockResolvedValue(page([])),
     createTask: jest.fn(),
     deleteTask: jest.fn().mockResolvedValue(undefined),
     ...overrides,

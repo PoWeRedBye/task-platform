@@ -244,6 +244,20 @@ body {
   font-size: 0.875rem;
 }
 
+.load-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.load-more__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
 @media (max-width: 480px) {
   .task-form__row,
   .task-list__item {

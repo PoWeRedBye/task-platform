@@ -25,9 +25,17 @@ export class ApiError extends Error {
   }
 }
 
+/** One page of tasks, newest first. */
+export interface TaskPage {
+  tasks: TaskDto[];
+  /** Cursor of the next page, or null on the last page. */
+  nextCursor: string | null;
+}
+
 export interface ApiClient {
   getHealth(signal?: AbortSignal): Promise<HealthResponse>;
-  listTasks(signal?: AbortSignal): Promise<TaskDto[]>;
+  /** One page of the caller's tasks; `cursor` is the previous page's `nextCursor` (null: first). */
+  listTasks(cursor: string | null, signal?: AbortSignal): Promise<TaskPage>;
   createTask(input: CreateTaskRequest): Promise<TaskDto>;
   deleteTask(id: string): Promise<void>;
 }
@@ -86,7 +94,10 @@ export function createApiClient(auth?: ApiClientAuth): ApiClient {
     }
   }
 
-  async function send<T>(perform: Perform<T>, callerSignal?: AbortSignal): Promise<T> {
+  async function send<T>(
+    perform: Perform<T>,
+    callerSignal?: AbortSignal,
+  ): Promise<{ data: T; response: Response }> {
     const timeout = AbortSignal.timeout(DEFAULT_TIMEOUT_MS);
     const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
     const token = auth?.getAccessToken() ?? null;
@@ -101,13 +112,21 @@ export function createApiClient(auth?: ApiClientAuth): ApiClient {
     }
     if (!result.response.ok) throw toApiError(result.response, result.error);
     // Typed by the generated paths; undefined only for 204 No Content (deleteTask).
-    return result.data as T;
+    return { data: result.data as T, response: result.response };
   }
 
   return {
-    getHealth: (signal) => send((init) => client.GET('/health', init), signal),
-    listTasks: (signal) => send((init) => client.GET('/tasks', init), signal),
-    createTask: (input) => send((init) => client.POST('/tasks', { ...init, body: input })),
+    getHealth: async (signal) => (await send((init) => client.GET('/health', init), signal)).data,
+    listTasks: async (cursor, signal) => {
+      const query = cursor === null ? {} : { cursor };
+      const { data, response } = await send(
+        (init) => client.GET('/tasks', { ...init, params: { query } }),
+        signal,
+      );
+      return { tasks: data, nextCursor: response.headers.get('x-next-cursor') };
+    },
+    createTask: async (input) =>
+      (await send((init) => client.POST('/tasks', { ...init, body: input }))).data,
     deleteTask: async (id) => {
       await send((init) => client.DELETE('/tasks/{id}', { ...init, params: { path: { id } } }));
     },

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 
 import { ApiError } from '@/lib/api-client';
 
-import { fakeApiClient, makeTask } from '@test/support/fixtures';
+import { fakeApiClient, makeTask, page } from '@test/support/fixtures';
 import { renderWithQuery } from '@test/support/query';
 
 import { TaskBoard } from './task-board';
@@ -19,7 +19,9 @@ describe('TaskBoard', () => {
 
   it('lists the tasks with their count', async () => {
     const client = fakeApiClient({
-      listTasks: jest.fn().mockResolvedValue([makeTask('1', 'First'), makeTask('2', 'Second')]),
+      listTasks: jest
+        .fn()
+        .mockResolvedValue(page([makeTask('1', 'First'), makeTask('2', 'Second')])),
     });
     renderWithQuery(<TaskBoard client={client} userId="user-ann" />);
 
@@ -28,11 +30,28 @@ describe('TaskBoard', () => {
     expect(screen.getByRole('heading', { name: 'My tasks (2)' })).toBeInTheDocument();
   });
 
+  it('offers older tasks page by page and shows the count once all are loaded', async () => {
+    const listTasks = jest
+      .fn()
+      .mockResolvedValueOnce(page([makeTask('2', 'Newer')], 'cursor-1'))
+      .mockResolvedValueOnce(page([makeTask('1', 'Older')]));
+    renderWithQuery(<TaskBoard client={fakeApiClient({ listTasks })} userId="user-ann" />);
+
+    expect(await screen.findByText('Newer')).toBeInTheDocument();
+    // More tasks exist, so the total is not known yet.
+    expect(screen.getByRole('heading', { name: 'My tasks' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Load more' }));
+
+    expect(await screen.findByText('Older')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'My tasks (2)' })).toBeInTheDocument();
+  });
+
   it('shows a load error and retries', async () => {
     const listTasks = jest
       .fn()
       .mockRejectedValueOnce(new ApiError('Cannot reach the server.', null))
-      .mockResolvedValue([makeTask('1', 'Back')]);
+      .mockResolvedValue(page([makeTask('1', 'Back')]));
     renderWithQuery(<TaskBoard client={fakeApiClient({ listTasks })} userId="user-ann" />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Cannot reach the server.');
@@ -45,8 +64,8 @@ describe('TaskBoard', () => {
       // The second list is the refetch after the create.
       listTasks: jest
         .fn()
-        .mockResolvedValueOnce([makeTask('1', 'Old')])
-        .mockResolvedValue([makeTask('2', 'New'), makeTask('1', 'Old')]),
+        .mockResolvedValueOnce(page([makeTask('1', 'Old')]))
+        .mockResolvedValue(page([makeTask('2', 'New'), makeTask('1', 'Old')])),
       createTask: jest.fn().mockResolvedValue(makeTask('2', 'New')),
     });
     renderWithQuery(<TaskBoard client={client} userId="user-ann" />);
@@ -65,8 +84,8 @@ describe('TaskBoard', () => {
     const client = fakeApiClient({
       listTasks: jest
         .fn()
-        .mockResolvedValueOnce([makeTask('1', 'Only')])
-        .mockResolvedValue([]),
+        .mockResolvedValueOnce(page([makeTask('1', 'Only')]))
+        .mockResolvedValue(page([])),
     });
     renderWithQuery(<TaskBoard client={client} userId="user-ann" />);
 

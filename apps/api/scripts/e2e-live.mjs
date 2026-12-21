@@ -43,13 +43,35 @@ async function call(method, path, { body, auth = true, as = token } = {}) {
   });
   const text = await response.text();
   const requestId = response.headers.get('x-request-id');
-  return { status: response.status, body: text ? JSON.parse(text) : undefined, requestId };
+  const nextCursor = response.headers.get('x-next-cursor');
+  return {
+    status: response.status,
+    body: text ? JSON.parse(text) : undefined,
+    requestId,
+    nextCursor,
+  };
+}
+
+/**
+ * Every task of a user, following the page cursors: a check that a task is absent must see all
+ * pages, or a task on a later page would pass it silently.
+ */
+async function listAll(as = token) {
+  const tasks = [];
+  let cursor = null;
+  for (let page = 0; page < 100; page += 1) {
+    const query = cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : '?limit=100';
+    const list = await call('GET', `/tasks${query}`, { as });
+    assert.equal(list.status, 200, `list failed (request ${list.requestId})`);
+    tasks.push(...list.body);
+    cursor = list.nextCursor;
+    if (!cursor) return tasks;
+  }
+  throw new Error('more than 100 pages of tasks');
 }
 
 async function cleanupFor(as) {
-  const list = await call('GET', '/tasks', { as });
-  assert.equal(list.status, 200, `list for cleanup failed (request ${list.requestId})`);
-  const leftovers = list.body.filter((task) => task.title.startsWith(`${NAMESPACE} `));
+  const leftovers = (await listAll(as)).filter((task) => task.title.startsWith(`${NAMESPACE} `));
   for (const task of leftovers) {
     const removed = await call('DELETE', `/tasks/${task.id}`, { as });
     assert.ok([204, 404].includes(removed.status), `cleanup of ${task.id} failed`);
@@ -104,11 +126,26 @@ check('lists the new task newest first', async () => {
   assert.equal(list.body[0]?.id, state.task.id);
 });
 
-check('another user does not see the task', async () => {
-  const list = await call('GET', '/tasks', { as: otherToken });
-  assert.equal(list.status, 200);
+check('pages through the list with a cursor', async () => {
+  const first = await call('GET', '/tasks?limit=1');
+  assert.equal(first.status, 200);
+  assert.equal(first.body.length, 1);
+  assert.equal(first.body[0].id, state.task.id);
+  const bad = await call('GET', '/tasks?limit=0');
+  assert.equal(bad.status, 400, 'limit=0 is not rejected');
+  if (!first.nextCursor) return; // the e2e user has no other task: a single page is right
+  const second = await call('GET', `/tasks?limit=1&cursor=${encodeURIComponent(first.nextCursor)}`);
+  assert.equal(second.status, 200);
   assert.ok(
-    !list.body.some((task) => task.id === state.task.id),
+    !second.body.some((task) => task.id === state.task.id),
+    'the second page repeats the first one',
+  );
+});
+
+check('another user does not see the task', async () => {
+  const list = await listAll(otherToken);
+  assert.ok(
+    !list.some((task) => task.id === state.task.id),
     "the other user's list contains the first user's task",
   );
 });
@@ -116,9 +153,9 @@ check('another user does not see the task', async () => {
 check('another user cannot delete the task (404, task survives)', async () => {
   const attempt = await call('DELETE', `/tasks/${state.task.id}`, { as: otherToken });
   assert.equal(attempt.status, 404);
-  const list = await call('GET', '/tasks');
+  const list = await listAll();
   assert.ok(
-    list.body.some((task) => task.id === state.task.id),
+    list.some((task) => task.id === state.task.id),
     'owner still has the task',
   );
 });
@@ -135,16 +172,16 @@ check(
       201,
       `create as the other user failed (request ${theirs.requestId})`,
     );
-    const list = await call('GET', '/tasks');
+    const list = await listAll();
     assert.ok(
-      !list.body.some((task) => task.id === theirs.body.id),
+      !list.some((task) => task.id === theirs.body.id),
       "the first user's list contains the other user's task",
     );
     const attempt = await call('DELETE', `/tasks/${theirs.body.id}`);
     assert.equal(attempt.status, 404);
-    const own = await call('GET', '/tasks', { as: otherToken });
+    const own = await listAll(otherToken);
     assert.ok(
-      own.body.some((task) => task.id === theirs.body.id),
+      own.some((task) => task.id === theirs.body.id),
       'the other user lost their task after the first user tried to delete it',
     );
     const removed = await call('DELETE', `/tasks/${theirs.body.id}`, { as: otherToken });
@@ -164,11 +201,8 @@ check('deletes the task, then reports it as gone', async () => {
   assert.equal(removed.status, 204);
   const again = await call('DELETE', `/tasks/${state.task.id}`);
   assert.equal(again.status, 404);
-  const list = await call('GET', '/tasks');
-  assert.ok(
-    !list.body.some((task) => task.id === state.task.id),
-    'the deleted task is still listed',
-  );
+  const list = await listAll();
+  assert.ok(!list.some((task) => task.id === state.task.id), 'the deleted task is still listed');
 });
 
 console.log(`run ${NAMESPACE}`);

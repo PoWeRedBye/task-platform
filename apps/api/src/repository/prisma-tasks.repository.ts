@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { DatabaseUnavailableError } from '../common/errors/index.js';
 import { PrismaService } from '../database/index.js';
 import { Prisma } from '../generated/prisma/client.js';
-import type { NewTask, Task } from '../interfaces/index.js';
+import type { NewTask, Task, TaskPageQuery } from '../interfaces/index.js';
 import { TasksRepository } from './tasks.repository.js';
 
 const taskSelect = { id: true, title: true, createdAt: true } satisfies Prisma.TaskSelect;
@@ -23,12 +23,23 @@ export class PrismaTasksRepository extends TasksRepository {
     super();
   }
 
-  async findMany(ownerId: string, limit: number): Promise<Task[]> {
+  async findPage(ownerId: string, { limit, after }: TaskPageQuery): Promise<Task[]> {
+    // Keyset pagination: everything strictly after the cursor in (createdAt, id) descending
+    // order, so pages never skip or repeat a task when tasks are added or deleted in between.
+    const where: Prisma.TaskWhereInput = after
+      ? {
+          ownerId,
+          OR: [
+            { createdAt: { lt: after.createdAt } },
+            { createdAt: after.createdAt, id: { lt: after.id } },
+          ],
+        }
+      : { ownerId };
     return this.run(() =>
       this.prisma.task.findMany({
-        where: { ownerId },
+        where,
         select: taskSelect,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: limit,
       }),
     );

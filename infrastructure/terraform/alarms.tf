@@ -53,3 +53,42 @@ resource "aws_cloudwatch_metric_alarm" "function_errors" {
   alarm_actions       = [aws_sns_topic.alarms[0].arn]
   ok_actions          = [aws_sns_topic.alarms[0].arn]
 }
+
+# Throttled requests: the account concurrency quota (10) was reached, or the kill switch has set
+# the reserved concurrency to 0. Either way, callers got 429 instead of an answer.
+resource "aws_cloudwatch_metric_alarm" "throttles" {
+  count               = local.alarms_enabled ? 1 : 0
+  alarm_name          = "${var.project_name}-${var.environment}-api-throttles"
+  alarm_description   = "The API Lambda function throttled requests (concurrency quota reached, or switched off by the kill switch)."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Throttles"
+  dimensions          = { FunctionName = aws_lambda_function.api.function_name }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alarms[0].arn]
+  ok_actions          = [aws_sns_topic.alarms[0].arn]
+}
+
+# Slow responses that last: p95 duration above the threshold in three 5-minute periods in a row,
+# e.g. a slow or overloaded database. Duration excludes the cold start (Init Duration).
+resource "aws_cloudwatch_metric_alarm" "latency" {
+  count               = local.alarms_enabled ? 1 : 0
+  alarm_name          = "${var.project_name}-${var.environment}-api-latency"
+  alarm_description   = "API p95 duration above ${var.alarm_p95_duration_ms} ms for 15 minutes."
+  namespace           = "AWS/Lambda"
+  metric_name         = "Duration"
+  dimensions          = { FunctionName = aws_lambda_function.api.function_name }
+  extended_statistic  = "p95"
+  period              = 300
+  evaluation_periods  = 3
+  datapoints_to_alarm = 3
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.alarm_p95_duration_ms
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alarms[0].arn]
+  ok_actions          = [aws_sns_topic.alarms[0].arn]
+}

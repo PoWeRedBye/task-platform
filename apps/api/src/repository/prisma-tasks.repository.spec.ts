@@ -28,16 +28,37 @@ function knownError(code: string, message = 'failure'): Prisma.PrismaClientKnown
 }
 
 describe('PrismaTasksRepository', () => {
-  it("queries only the owner's tasks, newest first, with a limit and explicit fields", async () => {
+  it("queries the first page of the owner's tasks, newest first, with explicit fields", async () => {
     const { task, repository } = setup();
     task.findMany.mockResolvedValue([row]);
 
-    await expect(repository.findMany(owner, 10)).resolves.toEqual([row]);
+    await expect(repository.findPage(owner, { limit: 10, after: null })).resolves.toEqual([row]);
     expect(task.findMany).toHaveBeenCalledWith({
       where: { ownerId: owner },
       select: { id: true, title: true, createdAt: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 10,
+    });
+  });
+
+  it("queries the owner's tasks strictly after the cursor (older, or as old with a smaller id)", async () => {
+    const { task, repository } = setup();
+    task.findMany.mockResolvedValue([]);
+    const after = { createdAt: row.createdAt, id: row.id };
+
+    await repository.findPage(owner, { limit: 5, after });
+
+    expect(task.findMany).toHaveBeenCalledWith({
+      where: {
+        ownerId: owner,
+        OR: [
+          { createdAt: { lt: row.createdAt } },
+          { createdAt: row.createdAt, id: { lt: row.id } },
+        ],
+      },
+      select: { id: true, title: true, createdAt: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 5,
     });
   });
 
@@ -57,8 +78,12 @@ describe('PrismaTasksRepository', () => {
     const cause = new Prisma.PrismaClientInitializationError('cannot connect', 'test');
     task.findMany.mockRejectedValue(cause);
 
-    await expect(repository.findMany(owner, 1)).rejects.toBeInstanceOf(DatabaseUnavailableError);
-    await expect(repository.findMany(owner, 1)).rejects.toMatchObject({ cause });
+    await expect(repository.findPage(owner, { limit: 1, after: null })).rejects.toBeInstanceOf(
+      DatabaseUnavailableError,
+    );
+    await expect(repository.findPage(owner, { limit: 1, after: null })).rejects.toMatchObject({
+      cause,
+    });
   });
 
   it('deletes by id and owner and reports whether a task was removed', async () => {
@@ -100,7 +125,9 @@ describe('PrismaTasksRepository database outages', () => {
   ])('reports a %s as DatabaseUnavailableError', async (_label, error) => {
     const { task, repository } = setup();
     task.findMany.mockRejectedValue(error);
-    await expect(repository.findMany(owner, 10)).rejects.toBeInstanceOf(DatabaseUnavailableError);
+    await expect(repository.findPage(owner, { limit: 10, after: null })).rejects.toBeInstanceOf(
+      DatabaseUnavailableError,
+    );
   });
 
   it.each([
@@ -114,6 +141,6 @@ describe('PrismaTasksRepository database outages', () => {
   ])('rethrows a %s unchanged', async (_label, error) => {
     const { task, repository } = setup();
     task.findMany.mockRejectedValue(error);
-    await expect(repository.findMany(owner, 10)).rejects.toBe(error);
+    await expect(repository.findPage(owner, { limit: 10, after: null })).rejects.toBe(error);
   });
 });

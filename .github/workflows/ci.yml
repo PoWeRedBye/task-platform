@@ -259,6 +259,22 @@ jobs:
           echo "$response" | jq -e '.statusCode == 401'
       - if: failure()
         run: docker logs api || true
+      # The deploy job pushes exactly this image (the one that passed the smoke test), not a rebuild.
+      - name: Save the tested image for the deploy job
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          mkdir -p image
+          docker image inspect --format '{{.Id}}' "task-platform-api:${{ github.sha }}" > image/id.txt
+          docker save "task-platform-api:${{ github.sha }}" | gzip -1 > image/image.tar.gz
+          echo "image $(cat image/id.txt), $(du -h image/image.tar.gz | cut -f1) compressed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: lambda-image
+          path: image/
+          retention-days: 1
+          compression-level: 0 # already gzipped
+          if-no-files-found: error
 
   # Single required status check for the main-branch ruleset: green only if every gate passed.
   ci-passed:
@@ -337,15 +353,31 @@ jobs:
           role-session-name: gha-${{ github.run_id }}
       - id: ecr
         uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build and push image tagged with the commit SHA
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lambda-image
+          path: image
+      - name: Push the tested image, tagged with the commit SHA
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
           image="$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          # Lambda rejects multi-manifest images, so provenance/SBOM attestations are disabled.
-          docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
-            --file apps/api/Dockerfile --tag "$image" --push .
+          # The image the docker job built and smoke-tested, not a rebuild: same image id.
+          docker load --input image/image.tar.gz
+          loaded=$(docker image inspect --format '{{.Id}}' "task-platform-api:$IMAGE_TAG")
+          if [ "$loaded" != "$(cat image/id.txt)" ]; then
+            echo "::error::Loaded image $loaded is not the tested image $(cat image/id.txt)"; exit 1
+          fi
+          docker tag "task-platform-api:$IMAGE_TAG" "$image"
+          docker push "$image"
+          # Lambda accepts a single image manifest only, never an index (multi-manifest).
+          media_type=$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" --query 'images[0].imageManifestMediaType' --output text)
+          echo "pushed $image ($loaded, $media_type)"
+          case "$media_type" in
+            application/vnd.docker.distribution.manifest.v2+json | application/vnd.oci.image.manifest.v1+json) ;;
+            *) echo "::error::ECR manifest type $media_type is not a single image manifest"; exit 1 ;;
+          esac
           echo "IMAGE_URI=$image" >> "$GITHUB_ENV"
       - name: Update Lambda function
         run: |

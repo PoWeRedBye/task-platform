@@ -15,7 +15,6 @@ describe('loadConfig', () => {
       COGNITO_CLIENT_ID: validEnv.COGNITO_CLIENT_ID,
       CORS_ORIGINS: ['http://localhost:3001'],
       LOG_LEVEL: 'info',
-      TASKS_LIST_LIMIT: 1000,
       PRISMA_LOG_QUERIES: false,
     });
   });
@@ -26,14 +25,12 @@ describe('loadConfig', () => {
       PORT: '8080',
       CORS_ORIGINS: ' https://a.example , https://b.example ,',
       LOG_LEVEL: 'warn',
-      TASKS_LIST_LIMIT: '50',
       PRISMA_LOG_QUERIES: 'true',
     });
     expect(config).toMatchObject({
       PORT: 8080,
       CORS_ORIGINS: ['https://a.example', 'https://b.example'],
       LOG_LEVEL: 'warn',
-      TASKS_LIST_LIMIT: 50,
       PRISMA_LOG_QUERIES: true,
     });
   });
@@ -53,7 +50,6 @@ describe('loadConfig', () => {
     ['PORT', 'abc'],
     ['PORT', '70000'],
     ['LOG_LEVEL', 'trace'],
-    ['TASKS_LIST_LIMIT', '0'],
     ['PRISMA_LOG_QUERIES', 'yes'],
   ])('rejects invalid %s=%s', (name, value) => {
     expect(() => loadConfig({ ...validEnv, [name]: value })).toThrow(/^Invalid configuration: /);

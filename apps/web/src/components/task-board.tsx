@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 
 import { EmptyState } from '@/components/empty-state';
 import { ErrorPanel } from '@/components/error-panel';
+import { LoadMoreButton } from '@/components/load-more-button';
 import { LoadingPanel } from '@/components/loading-panel';
 import { TaskForm } from '@/components/task-form';
 import { TaskList } from '@/components/task-list';
@@ -19,7 +20,18 @@ interface TaskBoardProps {
 
 /** The signed-in user's tasks: create form and list. */
 export function TaskBoard({ client, userId }: Readonly<TaskBoardProps>) {
-  const { tasks, state, error, reload, createTask, deleteTask } = useTasks(client, userId);
+  const {
+    tasks,
+    state,
+    error,
+    reload,
+    hasMore,
+    loadingMore,
+    loadMoreError,
+    loadMore,
+    createTask,
+    deleteTask,
+  } = useTasks(client, userId);
 
   let content: ReactNode;
   if (state === 'loading') {
@@ -31,6 +43,8 @@ export function TaskBoard({ client, userId }: Readonly<TaskBoardProps>) {
   } else {
     content = <TaskList tasks={tasks} onDelete={deleteTask} />;
   }
+  // The total is known only when every page is loaded.
+  const count = state === 'ready' && tasks.length > 0 && !hasMore ? ` (${tasks.length})` : '';
 
   return (
     <>
@@ -39,9 +53,12 @@ export function TaskBoard({ client, userId }: Readonly<TaskBoardProps>) {
       </section>
       <section className="card" aria-labelledby="task-list-heading">
         <h2 id="task-list-heading" className="card__title">
-          My tasks{state === 'ready' && tasks.length > 0 ? ` (${tasks.length})` : ''}
+          My tasks{count}
         </h2>
         {content}
+        {state === 'ready' && hasMore && (
+          <LoadMoreButton loading={loadingMore} error={loadMoreError} onLoadMore={loadMore} />
+        )}
       </section>
     </>
   );

@@ -33,12 +33,26 @@ function sentRequest(fetchMock: FetchMock, call = 0): Request {
 }
 
 describe('createApiClient', () => {
-  it('lists tasks from the configured base URL without a double slash', async () => {
+  it('lists the first page from the configured base URL without a double slash', async () => {
     const fetchMock = mockFetch().mockResolvedValue(jsonResponse(200, []));
     const client = createApiClient();
 
-    await expect(client.listTasks()).resolves.toEqual([]);
+    await expect(client.listTasks(null)).resolves.toEqual({ tasks: [], nextCursor: null });
     expect(sentRequest(fetchMock).url).toBe('https://api.example.com/tasks');
+  });
+
+  it('asks for the page after a cursor and returns the next cursor from the header', async () => {
+    const task = { id: '1', title: 'A', createdAt: '2026-01-01T00:00:00.000Z' };
+    const reply = jsonResponse(200, [task]);
+    reply.headers.set('x-next-cursor', 'cursor-2');
+    const fetchMock = mockFetch().mockResolvedValue(reply);
+    const client = createApiClient();
+
+    await expect(client.listTasks('cursor-1')).resolves.toEqual({
+      tasks: [task],
+      nextCursor: 'cursor-2',
+    });
+    expect(sentRequest(fetchMock).url).toBe('https://api.example.com/tasks?cursor=cursor-1');
   });
 
   it('posts JSON when creating a task', async () => {
@@ -103,7 +117,7 @@ describe('createApiClient', () => {
     );
     const client = createApiClient();
 
-    await expect(client.listTasks()).rejects.toMatchObject({
+    await expect(client.listTasks(null)).rejects.toMatchObject({
       status: 500,
       requestId: 'abc-123',
       message: 'The server had a problem. Please try again shortly. (Reference: abc-123)',
@@ -129,7 +143,7 @@ describe('createApiClient', () => {
     mockFetch().mockResolvedValue(new Response('<html>Bad gateway</html>', { status: 502 }));
     const client = createApiClient();
 
-    await expect(client.listTasks()).rejects.toMatchObject({
+    await expect(client.listTasks(null)).rejects.toMatchObject({
       status: 502,
       message: 'The server had a problem. Please try again shortly.',
     });
@@ -154,7 +168,7 @@ describe('createApiClient', () => {
     const controller = new AbortController();
     controller.abort();
 
-    await expect(client.listTasks(controller.signal)).rejects.toBe(abort);
+    await expect(client.listTasks(null, controller.signal)).rejects.toBe(abort);
   });
 });
 
@@ -172,7 +186,7 @@ describe('createApiClient with auth', () => {
     const fetchMock = mockFetch().mockResolvedValue(jsonResponse(200, []));
     const client = createApiClient(authWith('abc.def.ghi'));
 
-    await client.listTasks();
+    await client.listTasks(null);
     expect(sentRequest(fetchMock).headers.get('authorization')).toBe('Bearer abc.def.ghi');
   });
 
@@ -189,7 +203,7 @@ describe('createApiClient with auth', () => {
     const auth = authWith(null);
     const client = createApiClient(auth);
 
-    await expect(client.listTasks()).rejects.toMatchObject({ status: 401 });
+    await expect(client.listTasks(null)).rejects.toMatchObject({ status: 401 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(auth.renewAccessToken).not.toHaveBeenCalled();
   });
@@ -214,7 +228,7 @@ describe('createApiClient with auth', () => {
     const fetchMock = mockFetch().mockResolvedValue(unauthorized());
     const client = createApiClient(authWith('expired', null));
 
-    await expect(client.listTasks()).rejects.toMatchObject({
+    await expect(client.listTasks(null)).rejects.toMatchObject({
       status: 401,
       message: 'Your session has expired. Please sign in again.',
     });
@@ -228,7 +242,7 @@ describe('createApiClient with auth', () => {
     const auth = authWith('expired', 'fresh');
     const client = createApiClient(auth);
 
-    await expect(client.listTasks()).rejects.toMatchObject({ status: 401 });
+    await expect(client.listTasks(null)).rejects.toMatchObject({ status: 401 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(auth.renewAccessToken).toHaveBeenCalledTimes(1);
   });

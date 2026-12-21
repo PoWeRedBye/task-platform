@@ -1,7 +1,13 @@
 import { jest } from '@jest/globals';
 
 import { InvalidAccessTokenError } from '../../src/common/errors/index.js';
-import type { AuthenticatedUser, NewTask, Task } from '../../src/interfaces/index.js';
+import type {
+  AuthenticatedUser,
+  NewTask,
+  Task,
+  TaskCursor,
+  TaskPageQuery,
+} from '../../src/interfaces/index.js';
 import { TasksRepository } from '../../src/repository/index.js';
 import { AccessTokenVerifier } from '../../src/services/index.js';
 
@@ -11,11 +17,12 @@ export class InMemoryTasksRepository extends TasksRepository {
   private sequence = 0;
   failWith: Error | undefined;
 
-  findMany(ownerId: string, limit: number): Promise<Task[]> {
+  findPage(ownerId: string, { limit, after }: TaskPageQuery): Promise<Task[]> {
     if (this.failWith) return Promise.reject(this.failWith);
     const newestFirst = this.tasks
       .filter((task) => task.ownerId === ownerId)
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      .sort((a, b) => compareNewestFirst(a, b))
+      .filter((task) => !after || compareNewestFirst(task, after) > 0);
     return Promise.resolve(newestFirst.slice(0, limit).map(withoutOwner));
   }
 
@@ -73,4 +80,9 @@ export function captureLogs(): { lines: Record<string, unknown>[] } {
     return true;
   });
   return { lines };
+}
+
+/** Same order as the Prisma repository: createdAt descending, then id descending. */
+function compareNewestFirst(a: TaskCursor, b: TaskCursor): number {
+  return b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
 }

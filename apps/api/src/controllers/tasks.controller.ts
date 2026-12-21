@@ -8,6 +8,8 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
+  Res,
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
@@ -22,12 +24,20 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import type { Response } from 'express';
 
 import { CurrentUser } from '../common/decorators/index.js';
-import { CreateTaskRequestDto, TaskIdRequestDto } from '../dto/request/index.js';
+import { encodeTaskCursor } from '../common/pagination/index.js';
+import {
+  CreateTaskRequestDto,
+  ListTasksRequestDto,
+  TaskIdRequestDto,
+} from '../dto/request/index.js';
 import { ApiErrorResponseDto, TaskResponseDto } from '../dto/response/index.js';
 import type { AuthenticatedUser } from '../interfaces/index.js';
 import { TasksService } from '../services/index.js';
+
+const NEXT_CURSOR_HEADER = 'x-next-cursor';
 
 @ApiTags('tasks')
 @ApiBearerAuth()
@@ -41,11 +51,30 @@ export class TasksController {
   constructor(private readonly tasks: TasksService) {}
 
   @Get()
-  @ApiOperation({ operationId: 'listTasks', summary: "List the caller's tasks, newest first" })
-  @ApiOkResponse({ type: [TaskResponseDto] })
-  async list(@CurrentUser() user: AuthenticatedUser): Promise<TaskResponseDto[]> {
-    const tasks = await this.tasks.list(user);
-    return tasks.map((task) => TaskResponseDto.fromDomain(task));
+  @ApiOperation({
+    operationId: 'listTasks',
+    summary: "One page of the caller's tasks, newest first",
+  })
+  @ApiOkResponse({
+    type: [TaskResponseDto],
+    headers: {
+      [NEXT_CURSOR_HEADER]: {
+        description:
+          'Cursor of the next page (pass it as `cursor`). Absent on the last page. Sent in a ' +
+          'header so the body stays a plain array of tasks.',
+        schema: { type: 'string' },
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'Invalid limit or cursor', type: ApiErrorResponseDto })
+  async list(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListTasksRequestDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<TaskResponseDto[]> {
+    const page = await this.tasks.list(user, query.toQuery());
+    if (page.next) response.setHeader(NEXT_CURSOR_HEADER, encodeTaskCursor(page.next));
+    return page.items.map((task) => TaskResponseDto.fromDomain(task));
   }
 
   @Post()

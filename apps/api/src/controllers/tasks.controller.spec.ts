@@ -1,6 +1,9 @@
 import { jest } from '@jest/globals';
 import { Test } from '@nestjs/testing';
+import type { Response } from 'express';
 
+import { decodeTaskCursor } from '../common/pagination/index.js';
+import { ListTasksRequestDto } from '../dto/request/index.js';
 import type { AuthenticatedUser } from '../interfaces/index.js';
 import { TasksService } from '../services/index.js';
 import { TasksController } from './tasks.controller.js';
@@ -21,20 +24,39 @@ describe('TasksController', () => {
     return { service, controller: moduleRef.get(TasksController) };
   }
 
-  it('maps domain tasks to DTOs with ISO timestamps', async () => {
+  function fakeResponse() {
+    const setHeader = jest.fn();
+    return { setHeader, response: { setHeader } as unknown as Response };
+  }
+
+  it('lists one page of the default size and maps tasks to DTOs with ISO timestamps', async () => {
     const { service, controller } = await setup();
-    service.list.mockResolvedValue([
-      { id: 'a1', title: 'One', createdAt: new Date('2026-02-03T04:05:06.000Z') },
-    ]);
-    await expect(controller.list(user)).resolves.toEqual([
+    const { setHeader, response } = fakeResponse();
+    service.list.mockResolvedValue({
+      items: [{ id: 'a1', title: 'One', createdAt: new Date('2026-02-03T04:05:06.000Z') }],
+      next: null,
+    });
+
+    await expect(controller.list(user, new ListTasksRequestDto(), response)).resolves.toEqual([
       { id: 'a1', title: 'One', createdAt: '2026-02-03T04:05:06.000Z' },
     ]);
+    expect(service.list).toHaveBeenCalledWith(user, { limit: 20, after: null });
+    expect(setHeader).not.toHaveBeenCalled();
   });
 
-  it('returns an empty array when there are no tasks', async () => {
+  it('sends the cursor of the next page in the x-next-cursor header', async () => {
     const { service, controller } = await setup();
-    service.list.mockResolvedValue([]);
-    await expect(controller.list(user)).resolves.toEqual([]);
+    const { setHeader, response } = fakeResponse();
+    const next = {
+      createdAt: new Date('2026-02-03T04:05:06.000Z'),
+      id: '6b26e0a6a2cbc872127ed902',
+    };
+    service.list.mockResolvedValue({ items: [], next });
+
+    await expect(controller.list(user, new ListTasksRequestDto(), response)).resolves.toEqual([]);
+    expect(setHeader).toHaveBeenCalledWith('x-next-cursor', expect.any(String));
+    const [[, cursor]] = setHeader.mock.calls as [[string, string]];
+    expect(decodeTaskCursor(cursor)).toEqual(next);
   });
 
   it('creates a task and returns its DTO', async () => {

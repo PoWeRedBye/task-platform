@@ -169,9 +169,9 @@ variable "auth_extra_origins" {
 }
 
 variable "cognito_deletion_protection" {
-  description = "Protect the user pool from deletion. false keeps `terraform destroy` working for this learning stack."
+  description = "Protect the user pool (and with it every user account) from deletion. Set it to false and apply before a deliberate `terraform destroy`."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "google_client_id" {
@@ -212,4 +212,15 @@ variable "alarm_invocations_per_hour" {
   description = "Lambda invocations per hour above which the flood alarm emails (normal use is far below this)."
   type        = number
   default     = 1000
+}
+
+variable "alarm_p95_duration_ms" {
+  description = "p95 Lambda duration in milliseconds above which the latency alarm emails, when it lasts 15 minutes (warm requests take well under 500 ms)."
+  type        = number
+  default     = 2000
+
+  validation {
+    condition     = var.alarm_p95_duration_ms > 0 && var.alarm_p95_duration_ms < 10000
+    error_message = "alarm_p95_duration_ms must be between 0 and the 10 s function timeout."
+  }
 }
