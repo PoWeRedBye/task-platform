@@ -22,7 +22,7 @@ export function AppShell() {
         <AuthenticatedApp config={authConfig} />
       ) : (
         <section className="card">
-          <ErrorPanel message="Sign-in is not configured: set NEXT_PUBLIC_COGNITO_DOMAIN and NEXT_PUBLIC_COGNITO_CLIENT_ID for the build." />
+          <ErrorPanel message="Sign-in is not configured: set NEXT_PUBLIC_COGNITO_ENDPOINT and NEXT_PUBLIC_COGNITO_CLIENT_ID for the build." />
         </section>
       )}
     </main>

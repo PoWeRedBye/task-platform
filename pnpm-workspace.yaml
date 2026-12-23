@@ -6,8 +6,7 @@ packages:
 # run one is listed explicitly: true = allowed, false = denied (not needed).
 allowBuilds:
   '@parcel/watcher': false # optional native file watcher for jest-haste-map; prebuilt binary is enough
-  '@prisma/engines': true # downloads the schema engine used by `prisma db push`
+  '@prisma/engines': true # downloads the schema engine used by `prisma migrate`
   prisma: true
   '@prisma/client': false # its postinstall only runs `prisma generate`; we generate explicitly in build/test scripts
   '@scarf/scarf': false # usage telemetry in swagger-ui-dist; not needed
-  esbuild: false # postinstall only verifies the platform binary, which comes from @esbuild/<platform> optional deps

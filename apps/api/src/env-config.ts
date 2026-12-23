@@ -1,5 +1,4 @@
-// zod/mini: same validation semantics as zod, but tree-shakable functions instead of methods,
-// so the Lambda bundle does not load all of zod on cold start (~400 KiB less to parse).
+// zod/mini: same validation semantics as zod, with tree-shakable functions instead of methods.
 import * as z from 'zod/mini';
 
 const booleanFromString = z.pipe(
@@ -13,11 +12,11 @@ const integer = (min: number, max: number) =>
 const envSchema = z.object({
   PORT: z._default(integer(1, 65535), 3000),
   DATABASE_URL: z.string({ error: 'DATABASE_URL is required' }).check(
-    z.regex(/^mongodb(\+srv)?:\/\//, {
-      error: 'DATABASE_URL must be a MongoDB connection string',
+    z.regex(/^postgres(ql)?:\/\//, {
+      error: 'DATABASE_URL must be a PostgreSQL connection string',
     }),
   ),
-  /** Comma-separated list of allowed browser origins. Only used by the local HTTP server. */
+  /** Comma-separated list of allowed browser origins. */
   CORS_ORIGINS: z.pipe(
     z._default(z.string(), 'http://localhost:3001'),
     z.transform((value) =>
@@ -27,10 +26,14 @@ const envSchema = z.object({
         .filter((origin) => origin.length > 0),
     ),
   ),
-  /** Cognito user pool that issues access tokens, e.g. eu-north-1_AbC123xyz. Not a secret. */
-  COGNITO_USER_POOL_ID: z.string({ error: 'COGNITO_USER_POOL_ID is required' }).check(
-    z.regex(/^[a-z]{2}(-[a-z]+)+-\d_[A-Za-z0-9]+$/, {
-      error: 'COGNITO_USER_POOL_ID must look like <region>_<id>',
+  /**
+   * Issuer of access tokens: the user pool URL, `<endpoint>/<user pool id>`. Locally cognito-local
+   * (http://localhost:9229/local_taskplatform); for AWS https://cognito-idp.<region>.amazonaws.com/<pool id>.
+   * Its JWKS is read from `<issuer>/.well-known/jwks.json`. Not a secret.
+   */
+  COGNITO_ISSUER: z.string({ error: 'COGNITO_ISSUER is required' }).check(
+    z.regex(/^https?:\/\/[^/\s]+\/[A-Za-z0-9-]+_[A-Za-z0-9]+$/, {
+      error: 'COGNITO_ISSUER must look like <http(s)://host>/<user pool id>',
     }),
   ),
   /** App client the web app signs in with; access tokens for other clients are rejected. */

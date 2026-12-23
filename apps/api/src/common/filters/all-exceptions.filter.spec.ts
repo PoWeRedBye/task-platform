@@ -79,7 +79,11 @@ describe('AllExceptionsFilter', () => {
   it('hides details of a 5xx HttpException even when its body follows the contract', () => {
     const { filter } = setup();
     const { host, status, json } = createHost();
-    const body = { statusCode: 500, error: 'Internal Server Error', message: 'Mongo auth failed' };
+    const body = {
+      statusCode: 500,
+      error: 'Internal Server Error',
+      message: 'Postgres auth failed',
+    };
 
     filter.catch(new HttpException(body, 500), host);
 
@@ -132,7 +136,7 @@ describe('AllExceptionsFilter', () => {
     const { filter, logs } = setup();
     const { host, json } = createHost();
 
-    filter.catch(new Error('connection string mongodb://user:pw@host is wrong'), host);
+    filter.catch(new Error('connection string postgresql://user:pw@host is wrong'), host);
 
     expect(json).toHaveBeenCalledWith({
       statusCode: 500,

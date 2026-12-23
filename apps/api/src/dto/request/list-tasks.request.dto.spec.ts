@@ -13,7 +13,10 @@ function parse(query: Record<string, string>) {
   return { dto, messages };
 }
 
-const cursor = { createdAt: new Date('2026-12-21T10:00:00.000Z'), id: '6b26e0a6a2cbc872127ed902' };
+const cursor = {
+  createdAt: new Date('2026-12-21T10:00:00.000Z'),
+  id: '01946b26-e0a6-7a2c-8bc8-72127ed90200',
+};
 
 describe('ListTasksRequestDto', () => {
   it('defaults to the first page of the default size', () => {

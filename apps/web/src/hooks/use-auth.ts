@@ -2,15 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { Session, SignInMode } from '@/lib/auth';
-import {
-  AuthError,
-  hasRefreshToken,
-  removeLegacySession,
-  renewSession,
-  signOut,
-  startSignIn,
-} from '@/lib/auth';
+import type { Session } from '@/lib/auth';
+import { AuthError, hasRefreshToken, renewSession, signIn, signOut } from '@/lib/auth';
 import type { AuthConfig } from '@/lib/auth-config';
 
 type AuthStatus = 'loading' | 'signed-out' | 'signed-in';
@@ -20,7 +13,8 @@ interface UseAuthResult {
   session: Session | null;
   /** Why the user is signed out, e.g. an expired session. */
   notice: string | null;
-  signIn: (mode: SignInMode) => void;
+  /** Signs in with email and password; rejects with AuthError (shown by the sign-in form). */
+  signIn: (email: string, password: string) => Promise<void>;
   signOut: () => void;
   /** The current access token; read at request time, so a renewed token is used right away. */
   getAccessToken: () => string | null;
@@ -60,12 +54,12 @@ export function useAuth(config: AuthConfig): UseAuthResult {
     renewal.current ??= renewSession(config)
       .then(
         (renewed) => {
-          // Called only with a refresh token in hand, so null means Cognito refused it.
+          // Called only with a refresh token in hand, so null means the user pool refused it.
           if (!renewed) setNotice(SESSION_EXPIRED);
           return renewed;
         },
         (cause: unknown) => {
-          // Cognito unreachable: the refresh token is kept, so a reload can still restore.
+          // User pool unreachable: the refresh token is kept, so a reload can still restore.
           setNotice(cause instanceof AuthError ? cause.message : SESSION_EXPIRED);
           return null;
         },
@@ -84,9 +78,8 @@ export function useAuth(config: AuthConfig): UseAuthResult {
     return renewal.current;
   }, [config]);
 
-  // Restore the session of this tab after a load or reload (also right after sign-in).
+  // Restore the session of this tab after a load or reload.
   useEffect(() => {
-    removeLegacySession();
     if (hasRefreshToken()) void renew();
   }, [renew]);
 
@@ -102,12 +95,13 @@ export function useAuth(config: AuthConfig): UseAuthResult {
     };
   }, [session, renew]);
 
-  const signIn = useCallback(
-    (mode: SignInMode) => {
-      // Fails only without Web Crypto (e.g. a non-HTTPS origin other than localhost).
-      startSignIn(config, mode).catch(() => {
-        setNotice('This browser could not start sign-in securely. Open the site over HTTPS.');
-      });
+  const handleSignIn = useCallback(
+    async (email: string, password: string) => {
+      const signedIn = await signIn(config, email, password);
+      signedOut.current = false;
+      sessionRef.current = signedIn;
+      setNotice(null);
+      setSession(signedIn);
     },
     [config],
   );
@@ -139,7 +133,7 @@ export function useAuth(config: AuthConfig): UseAuthResult {
     status,
     session,
     notice,
-    signIn,
+    signIn: handleSignIn,
     signOut: handleSignOut,
     getAccessToken,
     renewAccessToken,

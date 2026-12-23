@@ -90,7 +90,7 @@ export interface components {
       issues?: components['schemas']['ValidationIssueDto'][];
     };
     TaskResponseDto: {
-      /** @example 6b26e0a6a2cbc872127ed902 */
+      /** @example 01946b26-e0a6-7a2c-8bc8-72127ed90200 */
       id: string;
       /** @example Implement authentication */
       title: string;
@@ -252,7 +252,7 @@ export interface operations {
       query?: never;
       header?: never;
       path: {
-        /** @description Task id (MongoDB ObjectId, 24 hexadecimal characters). */
+        /** @description Task id (UUID). */
         id: string;
       };
       cookie?: never;

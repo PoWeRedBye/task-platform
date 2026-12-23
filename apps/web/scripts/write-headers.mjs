@@ -1,5 +1,6 @@
-// Runs after `next build`: writes out/_headers (Cloudflare Pages response headers), with the
-// hashes of every inline script of the exported pages in the Content-Security-Policy.
+// Runs after `next build`: writes out/_headers (response headers in the format static hosts read;
+// the Playwright server applies it), with the hashes of every inline script of the exported pages
+// in the Content-Security-Policy.
 import nextEnv from '@next/env';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -21,7 +22,11 @@ const hashes = pages.flatMap((page) =>
 const target = new URL('_headers', out);
 writeFileSync(
   target,
-  buildHeadersFile(process.env.NEXT_PUBLIC_API_URL, process.env.NEXT_PUBLIC_COGNITO_DOMAIN, hashes),
+  buildHeadersFile(
+    process.env.NEXT_PUBLIC_API_URL,
+    process.env.NEXT_PUBLIC_COGNITO_ENDPOINT,
+    hashes,
+  ),
 );
 console.log(
   `Wrote ${target.pathname} (${pages.length} pages, ${new Set(hashes).size} inline script hashes)`,

@@ -1,22 +1,21 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 
-import { navigateTo } from '@/lib/browser';
-
 import {
   REFRESH_TOKEN_KEY,
+  authReply,
   deferred,
   jsonReply,
   testAuthConfig,
-  tokenReply,
+  tokenName,
+  userPoolCalls,
+  userPoolError,
 } from '@test/support/fixtures';
 
 import { useAuth } from './use-auth';
 
-jest.mock('@/lib/browser');
-
-const navigateMock = jest.mocked(navigateTo);
 const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
 const EXPIRED = 'Your session has expired. Please sign in again.';
+const RENEW = 'InitiateAuth:REFRESH_TOKEN_AUTH';
 
 function renderAuth() {
   return renderHook(() => useAuth(testAuthConfig));
@@ -25,7 +24,7 @@ function renderAuth() {
 /** Renders with a refresh token in this tab and waits until the session is restored. */
 async function renderSignedIn() {
   sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
-  fetchMock.mockResolvedValueOnce(tokenReply('access-1', 'refresh-2'));
+  fetchMock.mockResolvedValueOnce(authReply('access-1', null));
   const view = renderAuth();
   await waitFor(() => {
     expect(view.result.current.status).toBe('signed-in');
@@ -33,20 +32,12 @@ async function renderSignedIn() {
   return view;
 }
 
-/** Grant types sent to the token endpoint, in order. */
-function grants(): string[] {
-  return fetchMock.mock.calls
-    .filter(([url]) => typeof url === 'string' && url.endsWith('/oauth2/token'))
-    .map(([, init]) => {
-      const body = typeof init?.body === 'string' ? init.body : '';
-      return new URLSearchParams(body).get('grant_type') ?? '';
-    });
+function currentToken(result: { current: ReturnType<typeof useAuth> }): string {
+  return result.current.getAccessToken() ?? '';
 }
 
 beforeEach(() => {
-  localStorage.clear();
   sessionStorage.clear();
-  navigateMock.mockReset();
   fetchMock.mockReset();
   globalThis.fetch = fetchMock;
 });
@@ -56,16 +47,10 @@ afterEach(() => {
 });
 
 describe('useAuth', () => {
-  it('is signed out without a refresh token, without calling Cognito', () => {
+  it('is signed out without a refresh token, without calling the user pool', () => {
     const { result } = renderAuth();
     expect(result.current).toMatchObject({ status: 'signed-out', session: null, notice: null });
     expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('removes tokens that earlier versions kept in localStorage', () => {
-    localStorage.setItem('task-platform.session', '{"accessToken":"old"}');
-    renderAuth();
-    expect(localStorage.getItem('task-platform.session')).toBeNull();
   });
 
   it('restores the session of this tab from its refresh token', async () => {
@@ -76,18 +61,18 @@ describe('useAuth', () => {
     const { result } = renderAuth();
     expect(result.current.status).toBe('loading');
 
-    reply.resolve(tokenReply('access-1', 'refresh-2'));
+    reply.resolve(authReply('access-1', null));
     await waitFor(() => {
       expect(result.current.status).toBe('signed-in');
     });
-    expect(result.current.session).toMatchObject({ accessToken: 'access-1', userId: 'user-ann' });
-    expect(result.current.getAccessToken()).toBe('access-1');
-    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-2');
+    expect(result.current.session).toMatchObject({ userId: 'user-ann', email: 'ann@example.com' });
+    expect(tokenName(result.current.getAccessToken())).toBe('access-1');
+    expect(userPoolCalls(fetchMock)).toEqual([RENEW]);
   });
 
   it('is signed out with a notice when the refresh token is no longer accepted', async () => {
     sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
-    fetchMock.mockResolvedValueOnce(jsonReply(false, { error: 'invalid_grant' }));
+    fetchMock.mockResolvedValueOnce(userPoolError('NotAuthorizedException'));
 
     const { result } = renderAuth();
 
@@ -96,7 +81,7 @@ describe('useAuth', () => {
     });
   });
 
-  it('explains when Cognito cannot be reached and keeps the refresh token', async () => {
+  it('explains when the user pool cannot be reached and keeps the refresh token', async () => {
     sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 
@@ -111,96 +96,101 @@ describe('useAuth', () => {
     expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-1');
   });
 
+  it('signs in with email and password', async () => {
+    fetchMock.mockResolvedValueOnce(authReply('access-1', 'refresh-1'));
+    const { result } = renderAuth();
+
+    await act(() => result.current.signIn('ann@example.com', 'a long password'));
+
+    expect(result.current).toMatchObject({ status: 'signed-in', notice: null });
+    expect(tokenName(result.current.getAccessToken())).toBe('access-1');
+    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-1');
+  });
+
+  it('rejects a failed sign-in and stays signed out', async () => {
+    fetchMock.mockResolvedValueOnce(userPoolError('NotAuthorizedException'));
+    const { result } = renderAuth();
+
+    await act(async () => {
+      await expect(result.current.signIn('ann@example.com', 'wrong')).rejects.toThrow(
+        'Incorrect email or password.',
+      );
+    });
+    expect(result.current.status).toBe('signed-out');
+  });
+
+  it('clears the expired-session notice after signing in again', async () => {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
+    fetchMock.mockResolvedValueOnce(userPoolError('NotAuthorizedException'));
+    const { result } = renderAuth();
+    await waitFor(() => {
+      expect(result.current.notice).toBe(EXPIRED);
+    });
+
+    fetchMock.mockResolvedValueOnce(authReply('access-2', 'refresh-2'));
+    await act(() => result.current.signIn('ann@example.com', 'a long password'));
+
+    expect(result.current).toMatchObject({ status: 'signed-in', notice: null });
+  });
+
   it('renews the session a minute before the access token expires', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'nextTick'] });
     const { result } = await renderSignedIn();
-    fetchMock.mockResolvedValueOnce(tokenReply('access-2', 'refresh-3'));
+    // Built when requested, so the new token is valid for an hour from the renewal.
+    fetchMock.mockImplementationOnce(() => Promise.resolve(authReply('access-2', null)));
 
     // Tokens last 3600 s; the renewal is due at 3540 s.
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(3_539_000);
+      await jest.advanceTimersByTimeAsync(3_538_000);
     });
-    expect(grants()).toEqual(['refresh_token']);
+    expect(userPoolCalls(fetchMock)).toEqual([RENEW]);
 
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(1_000);
+      await jest.advanceTimersByTimeAsync(2_000);
     });
     await waitFor(() => {
-      expect(result.current.getAccessToken()).toBe('access-2');
+      expect(tokenName(result.current.getAccessToken())).toBe('access-2');
     });
-    expect(grants()).toEqual(['refresh_token', 'refresh_token']);
-    expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBe('refresh-3');
+    expect(userPoolCalls(fetchMock)).toEqual([RENEW, RENEW]);
   });
 
   it('renews once for concurrent rejections of the same token', async () => {
     const { result } = await renderSignedIn();
-    fetchMock.mockResolvedValueOnce(tokenReply('access-2', 'refresh-3'));
+    const rejected = currentToken(result);
+    fetchMock.mockResolvedValueOnce(authReply('access-2', null));
 
     const renewed = await act(() =>
       Promise.all([
-        result.current.renewAccessToken('access-1'),
-        result.current.renewAccessToken('access-1'),
+        result.current.renewAccessToken(rejected),
+        result.current.renewAccessToken(rejected),
       ]),
     );
 
-    expect(renewed).toEqual(['access-2', 'access-2']);
-    expect(grants()).toEqual(['refresh_token', 'refresh_token']);
+    expect(renewed.map(tokenName)).toEqual(['access-2', 'access-2']);
+    expect(userPoolCalls(fetchMock)).toEqual([RENEW, RENEW]);
   });
 
   it('does not renew again for a token that was already replaced', async () => {
     const { result } = await renderSignedIn();
 
-    await expect(result.current.renewAccessToken('older')).resolves.toBe('access-1');
-    expect(grants()).toEqual(['refresh_token']);
+    const token = await result.current.renewAccessToken('older');
+
+    expect(tokenName(token)).toBe('access-1');
+    expect(userPoolCalls(fetchMock)).toEqual([RENEW]);
   });
 
   it('signs out with a notice when the renewal after a rejection fails', async () => {
     const { result } = await renderSignedIn();
-    fetchMock.mockResolvedValueOnce(jsonReply(false, { error: 'invalid_grant' }));
+    fetchMock.mockResolvedValueOnce(userPoolError('NotAuthorizedException'));
 
-    const renewed = await act(() => result.current.renewAccessToken('access-1'));
+    const renewed = await act(() => result.current.renewAccessToken(currentToken(result)));
 
     expect(renewed).toBeNull();
     expect(result.current).toMatchObject({ status: 'signed-out', notice: EXPIRED });
     expect(result.current.getAccessToken()).toBeNull();
   });
 
-  it('starts the Cognito flow for the chosen mode', async () => {
-    const { result } = renderAuth();
-
-    act(() => {
-      result.current.signIn('sign-up');
-    });
-
-    // PKCE hashing is asynchronous.
-    await waitFor(() => {
-      expect(navigateMock).toHaveBeenCalledTimes(1);
-    });
-    expect(new URL(navigateMock.mock.calls[0]?.[0] ?? '').pathname).toBe('/signup');
-  });
-
-  it('explains when the browser cannot start sign-in securely', async () => {
-    const realCrypto = globalThis.crypto;
-    Object.defineProperty(globalThis, 'crypto', { value: {}, configurable: true });
-    try {
-      const { result } = renderAuth();
-
-      act(() => {
-        result.current.signIn('sign-in');
-      });
-
-      await waitFor(() => {
-        expect(result.current.notice).toBe(
-          'This browser could not start sign-in securely. Open the site over HTTPS.',
-        );
-      });
-      expect(navigateMock).not.toHaveBeenCalled();
-    } finally {
-      Object.defineProperty(globalThis, 'crypto', { value: realCrypto, configurable: true });
-    }
-  });
-
-  it('signs out: forgets the tokens and revokes the refresh token at Cognito', async () => {
+  it('signs out: forgets the tokens and revokes the refresh token', async () => {
     const { result } = await renderSignedIn();
     fetchMock.mockResolvedValue(jsonReply(true, {}));
 
@@ -211,8 +201,7 @@ describe('useAuth', () => {
     expect(result.current.status).toBe('signed-out');
     expect(result.current.getAccessToken()).toBeNull();
     expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBeNull();
-    expect(fetchMock.mock.calls.at(-1)?.[0]).toBe(`${testAuthConfig.domain}/oauth2/revoke`);
-    expect(new URL(navigateMock.mock.calls[0]?.[0] ?? '').pathname).toBe('/logout');
+    expect(userPoolCalls(fetchMock)).toEqual([RENEW, 'RevokeToken']);
   });
 
   it('stays signed out when a renewal finishes after sign-out', async () => {
@@ -222,10 +211,10 @@ describe('useAuth', () => {
 
     let renewal: Promise<string | null> = Promise.resolve(null);
     act(() => {
-      renewal = result.current.renewAccessToken('access-1');
+      renewal = result.current.renewAccessToken(currentToken(result));
       result.current.signOut();
     });
-    reply.resolve(tokenReply('access-2', 'refresh-3'));
+    reply.resolve(authReply('access-2', null));
 
     await act(async () => {
       await expect(renewal).resolves.toBeNull();

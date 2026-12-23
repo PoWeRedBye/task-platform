@@ -6,7 +6,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * awaits, timers and callbacks, so the logger can stamp every line with the request id.
  */
 export interface RequestContext {
-  /** In Lambda the invocation's awsRequestId, so our logs line up with Lambda's own lines. */
+  /** Random UUID per request, also sent as the `x-request-id` response header. */
   readonly requestId: string;
   /** Cognito `sub` of the caller, set by AuthGuard once the token is verified. */
   userId?: string;

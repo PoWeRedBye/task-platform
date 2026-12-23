@@ -9,25 +9,19 @@ describe('readAuthConfig', () => {
 
   it('reads the build-time configuration', () => {
     expect(readAuthConfig()).toEqual({
-      domain: 'https://tp-auth.auth.eu-north-1.amazoncognito.com',
+      endpoint: 'http://cognito.example:9229',
       clientId: 'client123',
-      googleEnabled: false,
     });
   });
 
-  it('trims whitespace and a trailing slash and reads the Google flag', () => {
-    process.env.NEXT_PUBLIC_COGNITO_DOMAIN = ' https://tp.auth.eu-north-1.amazoncognito.com/ ';
+  it('trims whitespace and a trailing slash', () => {
+    process.env.NEXT_PUBLIC_COGNITO_ENDPOINT = ' http://localhost:9229/ ';
     process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID = ' abc ';
-    process.env.NEXT_PUBLIC_COGNITO_GOOGLE_ENABLED = 'true';
 
-    expect(readAuthConfig()).toEqual({
-      domain: 'https://tp.auth.eu-north-1.amazoncognito.com',
-      clientId: 'abc',
-      googleEnabled: true,
-    });
+    expect(readAuthConfig()).toEqual({ endpoint: 'http://localhost:9229', clientId: 'abc' });
   });
 
-  it.each(['NEXT_PUBLIC_COGNITO_DOMAIN', 'NEXT_PUBLIC_COGNITO_CLIENT_ID'])(
+  it.each(['NEXT_PUBLIC_COGNITO_ENDPOINT', 'NEXT_PUBLIC_COGNITO_CLIENT_ID'])(
     'returns null while %s is missing or blank',
     (name) => {
       process.env[name] = ' ';

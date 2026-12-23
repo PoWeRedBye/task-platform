@@ -1,0 +1,34 @@
+{
+  "Users": {},
+  "Options": {
+    "Policies": {
+      "PasswordPolicy": {
+        "MinimumLength": 12,
+        "RequireUppercase": false,
+        "RequireLowercase": false,
+        "RequireNumbers": false,
+        "RequireSymbols": false,
+        "TemporaryPasswordValidityDays": 7
+      }
+    },
+    "LambdaConfig": {},
+    "VerificationMessageTemplate": {
+      "DefaultEmailOption": "CONFIRM_WITH_CODE"
+    },
+    "MfaConfiguration": "OFF",
+    "EmailConfiguration": {
+      "EmailSendingAccount": "COGNITO_DEFAULT"
+    },
+    "AdminCreateUserConfig": {
+      "AllowAdminCreateUserOnly": false,
+      "UnusedAccountValidityDays": 7
+    },
+    "UsernameAttributes": ["email"],
+    "AutoVerifiedAttributes": ["email"],
+    "Arn": "arn:aws:cognito-idp:local:local:userpool/local_taskplatform",
+    "CreationDate": "2026-12-23T00:00:00.000Z",
+    "Id": "local_taskplatform",
+    "LastModifiedDate": "2026-12-23T00:00:00.000Z",
+    "Name": "task-platform"
+  }
+}

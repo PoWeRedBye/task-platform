@@ -69,17 +69,6 @@ describe('RequestLoggingMiddleware', () => {
     ]);
   });
 
-  it('logs on finish alone (the Lambda adapter never emits close)', () => {
-    const logs = captureLogs();
-    const middleware = new RequestLoggingMiddleware(new JsonLogger('info'));
-    const response = fakeResponse(200);
-
-    middleware.use({ method: 'GET', originalUrl: '/health' } as Request, response, jest.fn());
-    response.emit('finish');
-
-    expect(logs.lines).toEqual([expect.objectContaining({ message: 'request completed' })]);
-  });
-
   it('logs the request id and the user id set later by the guard', () => {
     const logs = captureLogs();
     const middleware = new RequestLoggingMiddleware(new JsonLogger('info'));

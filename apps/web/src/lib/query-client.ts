@@ -7,7 +7,7 @@ const MAX_RETRIES = 1;
 
 /**
  * Retries only network failures and 5xx answers. A 4xx (validation, 401 after a failed renewal,
- * 404) gives the same answer again, and every retry is a paid Lambda invocation.
+ * 404) gives the same answer again, so a retry would only add load.
  */
 function shouldRetry(failureCount: number, error: unknown): boolean {
   if (failureCount >= MAX_RETRIES) return false;

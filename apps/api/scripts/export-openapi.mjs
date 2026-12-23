@@ -20,8 +20,8 @@ if (!output) {
 // Placeholders: Prisma connects lazily and the Cognito verifier only fetches keys when a token
 // is verified, so building the document never contacts the database or Cognito.
 const config = loadConfig({
-  DATABASE_URL: 'mongodb://localhost:27017/openapi-export',
-  COGNITO_USER_POOL_ID: 'eu-north-1_OpenApiExport',
+  DATABASE_URL: 'postgresql://openapi:openapi@localhost:5432/openapi_export',
+  COGNITO_ISSUER: 'http://localhost:9229/local_openapiexport',
   COGNITO_CLIENT_ID: 'openapiexport',
 });
 const app = await NestFactory.create(AppModule.forRoot(config, new JsonLogger('error')), {

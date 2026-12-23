@@ -8,14 +8,12 @@ import { TasksRepository } from './tasks.repository.js';
 
 const taskSelect = { id: true, title: true, createdAt: true } satisfies Prisma.TaskSelect;
 
-/** Prisma error codes that mean "could not reach / talk to the database". */
-const CONNECTIVITY_ERROR_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1017']);
-
 /**
- * With MongoDB, an unreachable cluster surfaces as P2010 ("raw query failed") whose
- * message carries the driver error, so the driver message has to be inspected.
+ * Prisma error codes that mean "cannot use the database right now" (checked with the pg adapter:
+ * a refused connection or unknown host is P1001, wrong credentials P1000): authentication failed,
+ * server unreachable, timed out, operation timed out, connection closed, pool timeout.
  */
-const MONGO_CONNECTIVITY_MESSAGE = /Server selection timeout|No available servers|I\/O error/;
+const CONNECTIVITY_ERROR_CODES = new Set(['P1000', 'P1001', 'P1002', 'P1008', 'P1017', 'P2024']);
 
 @Injectable()
 export class PrismaTasksRepository extends TasksRepository {
@@ -75,7 +73,6 @@ function isConnectivityError(error: unknown): boolean {
   return (
     error instanceof Prisma.PrismaClientInitializationError ||
     (error instanceof Prisma.PrismaClientKnownRequestError &&
-      (CONNECTIVITY_ERROR_CODES.has(error.code) ||
-        (error.code === 'P2010' && MONGO_CONNECTIVITY_MESSAGE.test(error.message))))
+      CONNECTIVITY_ERROR_CODES.has(error.code))
   );
 }

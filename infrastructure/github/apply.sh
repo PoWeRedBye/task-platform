@@ -18,16 +18,6 @@ echo "==> Actions: workflows from forks wait for owner approval (all outside con
 gh api -X PUT "repos/$repo/actions/permissions/fork-pr-contributor-approval" \
   -f approval_policy=all_external_contributors
 
-echo "==> Environment 'production': deployments only from main"
-gh api -X PUT "repos/$repo/environments/production" --input - >/dev/null <<'JSON'
-{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
-JSON
-policies="$(gh api "repos/$repo/environments/production/deployment-branch-policies" --jq '.branch_policies[].name')"
-if ! grep -qx main <<<"$policies"; then
-  gh api -X POST "repos/$repo/environments/production/deployment-branch-policies" \
-    -f name=main -f type=branch >/dev/null
-fi
-
 echo "==> Ruleset 'Protect main'"
 existing="$(gh api "repos/$repo/rulesets" --jq '.[] | select(.name == "Protect main") | .id')"
 if [ -n "$existing" ]; then

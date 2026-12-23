@@ -292,8 +292,49 @@ body {
   color: var(--danger);
 }
 
-.welcome__actions {
+.welcome__success {
+  color: var(--success);
+}
+
+.auth-form {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+}
+
+.auth-form label {
+  font-weight: 600;
+}
+
+.auth-form p {
+  margin: 0;
+}
+
+.auth-form__input {
+  padding: 10px 12px;
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.auth-form__input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.auth-form__hint {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.auth-form__error {
+  color: var(--danger);
+  font-size: 0.875rem;
+}
+
+.auth-form__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 8px;
 }

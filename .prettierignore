@@ -4,4 +4,3 @@ pnpm-lock.yaml
 **/.next
 **/coverage
 **/generated
-infrastructure/terraform/.terraform

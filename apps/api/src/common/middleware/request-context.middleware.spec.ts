@@ -1,7 +1,7 @@
 import { jest } from '@jest/globals';
 import type { Request, Response } from 'express';
 
-import { getRequestContext, runWithRequestContext } from '../context/index.js';
+import { getRequestContext } from '../context/index.js';
 import { requestContextMiddleware } from './request-context.middleware.js';
 
 function fakeResponse() {
@@ -26,20 +26,6 @@ describe('requestContextMiddleware', () => {
 
     expect(seen).toBe('0b6a3c1e-9d4f-4c2a-8e7b-1f2d3c4b5a69');
     expect(headers.get('x-request-id')).toBe(seen);
-  });
-
-  it('reuses the context the Lambda handler opened and ignores the client header', () => {
-    const { response, headers } = fakeResponse();
-    let seen: string | undefined;
-
-    runWithRequestContext({ requestId: 'aws-request-id' }, () => {
-      requestContextMiddleware()(request, response, () => {
-        seen = getRequestContext()?.requestId;
-      });
-    });
-
-    expect(seen).toBe('aws-request-id');
-    expect(headers.get('x-request-id')).toBe('aws-request-id');
   });
 
   it('gives every request its own id', () => {

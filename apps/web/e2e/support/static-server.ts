@@ -1,5 +1,5 @@
 /**
- * Serves the static export (out/) like Cloudflare Pages does, for the browser tests: response
+ * Serves the static export (out/) like a static host does, for the browser tests: response
  * headers from out/_headers (CSP and the other security headers), directory URLs with a trailing
  * slash, out/404.html with status 404.
  *   usage: node e2e/support/static-server.ts [port]
@@ -28,7 +28,7 @@ const TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-/** Cloudflare `_headers` format: a URL pattern line, then indented `Name: value` lines. */
+/** `_headers` format (as Cloudflare Pages and Netlify read it): a URL pattern line, then indented `Name: value` lines. */
 function parseHeaders(text: string): HeaderRule[] {
   const rules: HeaderRule[] = [];
   for (const line of text.split('\n')) {

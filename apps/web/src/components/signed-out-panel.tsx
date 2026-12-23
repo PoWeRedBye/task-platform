@@ -1,54 +1,75 @@
-import type { SignInMode } from '@/lib/auth';
+'use client';
+
+import { useState } from 'react';
+
+import { ConfirmSignUpForm } from '@/components/confirm-sign-up-form';
+import { SignInForm } from '@/components/sign-in-form';
+import { SignUpForm } from '@/components/sign-up-form';
+
+type Step = { name: 'sign-in' } | { name: 'sign-up' } | { name: 'confirm'; email: string };
 
 interface SignedOutPanelProps {
+  /** Why the user is signed out, e.g. an expired session. */
   notice: string | null;
-  googleEnabled: boolean;
-  onSignIn: (mode: SignInMode) => void;
+  onSignIn: (email: string, password: string) => Promise<void>;
 }
 
-export function SignedOutPanel({ notice, googleEnabled, onSignIn }: Readonly<SignedOutPanelProps>) {
+/** Welcome card with the sign-in, sign-up or confirmation form. */
+export function SignedOutPanel({ notice, onSignIn }: Readonly<SignedOutPanelProps>) {
+  const [step, setStep] = useState<Step>({ name: 'sign-in' });
+  const [confirmed, setConfirmed] = useState(false);
+
+  const showSignIn = () => {
+    setStep({ name: 'sign-in' });
+  };
+  const showConfirm = (email: string) => {
+    setStep({ name: 'confirm', email });
+  };
+
+  let form;
+  if (step.name === 'sign-up') {
+    form = <SignUpForm onSignedUp={showConfirm} onSignIn={showSignIn} />;
+  } else if (step.name === 'confirm') {
+    form = (
+      <ConfirmSignUpForm
+        email={step.email}
+        onConfirmed={() => {
+          setConfirmed(true);
+          showSignIn();
+        }}
+        onSignIn={showSignIn}
+      />
+    );
+  } else {
+    form = (
+      <SignInForm
+        onSignIn={onSignIn}
+        onNeedsConfirmation={showConfirm}
+        onCreateAccount={() => {
+          setConfirmed(false);
+          setStep({ name: 'sign-up' });
+        }}
+      />
+    );
+  }
+
   return (
     <section className="card welcome" aria-labelledby="welcome-heading">
       <h2 id="welcome-heading" className="card__title">
         Your personal task list
       </h2>
-      {notice ? (
+      {notice && !confirmed ? (
         <p className="welcome__notice" role="status">
           {notice}
         </p>
       ) : null}
-      <p>Sign in to see and manage your tasks. Only you can see and delete them.</p>
-      <div className="welcome__actions">
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            onSignIn('sign-in');
-          }}
-        >
-          Sign in
-        </button>
-        <button
-          type="button"
-          className="button button--secondary"
-          onClick={() => {
-            onSignIn('sign-up');
-          }}
-        >
-          Create account
-        </button>
-        {googleEnabled ? (
-          <button
-            type="button"
-            className="button button--secondary"
-            onClick={() => {
-              onSignIn('google');
-            }}
-          >
-            Continue with Google
-          </button>
-        ) : null}
-      </div>
+      {confirmed && step.name === 'sign-in' ? (
+        <p className="welcome__success" role="status">
+          Your account is confirmed. Sign in to continue.
+        </p>
+      ) : null}
+      <p>Only you can see and delete your tasks.</p>
+      {form}
     </section>
   );
 }

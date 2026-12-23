@@ -33,11 +33,7 @@ export class RequestLoggingMiddleware implements NestMiddleware {
         durationMs: Math.round(durationMs * 100) / 100,
       });
     };
-    // 'finish': the response was sent. 'close' without 'finish': the client went away first.
-    // Both are needed: the Lambda adapter (serverless-express) emits only 'finish'.
-    response.once('finish', () => {
-      log('request completed');
-    });
+    // 'close' fires for every request; without 'finish' first, the client went away early.
     response.once('close', () => {
       log(response.writableFinished ? 'request completed' : 'request aborted');
     });

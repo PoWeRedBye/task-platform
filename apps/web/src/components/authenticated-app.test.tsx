@@ -1,32 +1,32 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderToString } from 'react-dom/server';
 
 import type { ApiClient } from '@/lib/api-client';
 import { createApiClient } from '@/lib/api-client';
-import { navigateTo } from '@/lib/browser';
 
 import {
   REFRESH_TOKEN_KEY,
+  authReply,
   fakeApiClient,
   jsonReply,
   makeTask,
   page,
   testAuthConfig,
-  tokenReply,
+  tokenName,
+  userPoolCalls,
+  userPoolError,
 } from '@test/support/fixtures';
 import { renderWithQuery } from '@test/support/query';
 
 import { AuthenticatedApp } from './authenticated-app';
 
-jest.mock('@/lib/browser');
 jest.mock('@/lib/api-client', () => ({
   ...jest.requireActual<typeof import('@/lib/api-client')>('@/lib/api-client'),
   createApiClient: jest.fn(),
 }));
 
 const createApiClientMock = jest.mocked(createApiClient);
-const navigateMock = jest.mocked(navigateTo);
 const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
 
 /** The auth options the app passed when it created its current client. */
@@ -36,10 +36,10 @@ function currentAuth(): NonNullable<Parameters<typeof createApiClient>[0]> {
   return auth;
 }
 
-/** Renders with a refresh token in this tab that Cognito trades for `accessToken`. */
+/** Renders with a refresh token in this tab that the user pool trades for `accessToken`. */
 async function renderSignedIn(accessToken = 'token-ann'): Promise<void> {
   sessionStorage.setItem(REFRESH_TOKEN_KEY, 'refresh-1');
-  fetchMock.mockResolvedValueOnce(tokenReply(accessToken, 'refresh-2'));
+  fetchMock.mockResolvedValueOnce(authReply(accessToken, null));
   renderWithQuery(<AuthenticatedApp config={testAuthConfig} />);
   await screen.findByText('Mine');
 }
@@ -47,9 +47,7 @@ async function renderSignedIn(accessToken = 'token-ann'): Promise<void> {
 let client: jest.Mocked<ApiClient>;
 
 beforeEach(() => {
-  localStorage.clear();
   sessionStorage.clear();
-  navigateMock.mockReset();
   fetchMock.mockReset();
   globalThis.fetch = fetchMock;
   client = fakeApiClient({ listTasks: jest.fn().mockResolvedValue(page([makeTask('1', 'Mine')])) });
@@ -61,15 +59,18 @@ describe('AuthenticatedApp', () => {
     expect(renderToString(<AuthenticatedApp config={testAuthConfig} />)).toContain('Loading…');
   });
 
-  it('shows the welcome panel when signed out', async () => {
+  it('signs in from the welcome panel and shows the board', async () => {
     renderWithQuery(<AuthenticatedApp config={testAuthConfig} />);
-
     expect(screen.getByRole('heading', { name: 'Your personal task list' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
-    await waitFor(() => {
-      expect(navigateMock).toHaveBeenCalledTimes(1);
-    });
-    expect(new URL(navigateMock.mock.calls[0]?.[0] ?? '').pathname).toBe('/signup');
+    fetchMock.mockResolvedValueOnce(authReply('token-ann', 'refresh-1'));
+
+    await userEvent.type(screen.getByLabelText('Email'), 'ann@example.com');
+    await userEvent.type(screen.getByLabelText('Password'), 'a long password');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByText('Mine')).toBeInTheDocument();
+    expect(tokenName(currentAuth().getAccessToken())).toBe('token-ann');
+    expect(userPoolCalls(fetchMock)).toEqual(['InitiateAuth:USER_PASSWORD_AUTH']);
   });
 
   it('shows a loading panel while the session is restored', () => {
@@ -85,16 +86,16 @@ describe('AuthenticatedApp', () => {
     await renderSignedIn('token-ann');
 
     expect(screen.getByLabelText('Account')).toHaveTextContent('ann@example.com');
-    expect(currentAuth().getAccessToken()).toBe('token-ann');
+    expect(tokenName(currentAuth().getAccessToken())).toBe('token-ann');
   });
 
   it('keeps the board after a token renewal and uses the new token', async () => {
     await renderSignedIn('token-ann');
-    fetchMock.mockResolvedValueOnce(tokenReply('token-ann-2', 'refresh-3'));
+    fetchMock.mockResolvedValueOnce(authReply('token-ann-2', null));
 
-    await act(() => currentAuth().renewAccessToken('token-ann'));
+    await act(() => currentAuth().renewAccessToken(currentAuth().getAccessToken() ?? ''));
 
-    expect(currentAuth().getAccessToken()).toBe('token-ann-2');
+    expect(tokenName(currentAuth().getAccessToken())).toBe('token-ann-2');
     expect(screen.getByText('Mine')).toBeInTheDocument();
     expect(client.listTasks).toHaveBeenCalledTimes(1);
   });
@@ -107,14 +108,14 @@ describe('AuthenticatedApp', () => {
 
     expect(screen.getByRole('heading', { name: 'Your personal task list' })).toBeInTheDocument();
     expect(sessionStorage.getItem(REFRESH_TOKEN_KEY)).toBeNull();
-    expect(new URL(navigateMock.mock.calls[0]?.[0] ?? '').pathname).toBe('/logout');
+    expect(userPoolCalls(fetchMock).at(-1)).toBe('RevokeToken');
   });
 
   it('returns to the welcome panel with a notice when the session cannot be renewed', async () => {
     await renderSignedIn('token-ann');
-    fetchMock.mockResolvedValueOnce(jsonReply(false, { error: 'invalid_grant' }));
+    fetchMock.mockResolvedValueOnce(userPoolError('NotAuthorizedException'));
 
-    await act(() => currentAuth().renewAccessToken('token-ann'));
+    await act(() => currentAuth().renewAccessToken(currentAuth().getAccessToken() ?? ''));
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'Your session has expired. Please sign in again.',

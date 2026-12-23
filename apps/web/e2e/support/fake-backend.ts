@@ -5,15 +5,18 @@ import type { TaskDto } from '@task-platform/api-types-generator';
 import { E2E_BUILD_ENV } from '../../playwright.config';
 
 const API = E2E_BUILD_ENV.NEXT_PUBLIC_API_URL;
-const COGNITO = E2E_BUILD_ENV.NEXT_PUBLIC_COGNITO_DOMAIN;
+const USER_POOL = E2E_BUILD_ENV.NEXT_PUBLIC_COGNITO_ENDPOINT;
 export const USER_EMAIL = 'e2e-user@example.com';
+export const USER_PASSWORD = 'e2e password 123';
+/** The confirmation code the fake user pool "emails" for every sign-up. */
+export const CONFIRMATION_CODE = '123456';
 
-/** Fake API + Cognito for one page. Tests read and steer it through these fields. */
+/** Fake API + user pool for one page. Tests read and steer it through these fields. */
 export interface FakeBackend {
   tasks: TaskDto[];
-  /** Form bodies sent to /oauth2/token, in order. */
-  tokenRequests: URLSearchParams[];
-  /** Refresh tokens sent to /oauth2/revoke. */
+  /** User pool calls, as `<action>` or `InitiateAuth:<AuthFlow>`, in order. */
+  userPoolCalls: string[];
+  /** Refresh tokens sent to RevokeToken. */
   revoked: string[];
   /** Answer the next authenticated API request with 401, as for an expired token. */
   rejectNextApiRequest: boolean;
@@ -29,15 +32,25 @@ function base64Url(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
-/** Unsigned JWT-shaped ID token; the web app only reads its claims. */
-function idToken(): string {
-  return `${base64Url({ alg: 'none' })}.${base64Url({ sub: 'e2e-user', email: USER_EMAIL })}.x`;
+/** Unsigned JWT-shaped token; the web app only reads its claims. */
+function jwt(claims: Record<string, unknown>): string {
+  return `${base64Url({ alg: 'none' })}.${base64Url(claims)}.x`;
+}
+
+interface UserPoolRequest {
+  ClientId?: string;
+  AuthFlow?: string;
+  AuthParameters?: Record<string, string>;
+  Username?: string;
+  Password?: string;
+  ConfirmationCode?: string;
+  Token?: string;
 }
 
 export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBackend> {
   const backend: FakeBackend = {
     tasks: [],
-    tokenRequests: [],
+    userPoolCalls: [],
     revoked: [],
     rejectNextApiRequest: false,
     refuseRefreshTokens: false,
@@ -45,13 +58,15 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
     writeDelayMs: 0,
   };
   const validAccessTokens = new Set<string>();
-  let currentRefreshToken: string | null = null;
+  // One confirmed account; sign-ups add unconfirmed ones (email → password).
+  const accounts = new Map([[USER_EMAIL, { password: USER_PASSWORD, confirmed: true }]]);
+  const refreshTokens = new Set<string>();
   let issued = 0;
   const cors = {
     'access-control-allow-origin': appOrigin,
-    'access-control-allow-headers': 'authorization, content-type',
+    'access-control-allow-headers': 'authorization, content-type, x-amz-target',
     'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
-    // Same as the Function URL CORS in Terraform: without it the app cannot read the cursor.
+    // Same as the API's CORS in main.ts: without it the app cannot read the cursor.
     'access-control-expose-headers': 'x-request-id, x-next-cursor',
   };
   const json = (route: Route, status: number, body?: unknown, headers = {}) =>
@@ -77,17 +92,20 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
     return json(route, 200, tasks, more && last ? { 'x-next-cursor': last.id } : {});
   }
 
-  function issueTokens(): Record<string, unknown> {
+  /** Tokens like cognito-local: a refresh token only for a password sign-in. */
+  function issueTokens(withRefreshToken: boolean): Record<string, unknown> {
     issued += 1;
-    const accessToken = `access-${String(issued)}`;
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const accessToken = jwt({ sub: 'e2e-user', token_use: 'access', exp, jti: String(issued) });
     validAccessTokens.add(accessToken);
-    currentRefreshToken = `refresh-${String(issued)}`;
+    const refreshToken = `refresh-${String(issued)}`;
+    if (withRefreshToken) refreshTokens.add(refreshToken);
     return {
-      access_token: accessToken,
-      id_token: idToken(),
-      refresh_token: currentRefreshToken,
-      expires_in: 3600,
-      token_type: 'Bearer',
+      AuthenticationResult: {
+        AccessToken: accessToken,
+        IdToken: jwt({ sub: 'e2e-user', email: USER_EMAIL, exp }),
+        ...(withRefreshToken ? { RefreshToken: refreshToken } : {}),
+      },
     };
   }
 
@@ -121,44 +139,61 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
     return json(route, 404, { statusCode: 404, error: 'Not Found', message: 'Not found' });
   }
 
-  async function cognito(route: Route, request: Request): Promise<void> {
+  function initiateAuth(route: Route, body: UserPoolRequest): Promise<void> {
+    const params = body.AuthParameters ?? {};
+    if (body.AuthFlow === 'USER_PASSWORD_AUTH') {
+      const account = accounts.get(params.USERNAME ?? '');
+      if (!account || account.password !== params.PASSWORD) {
+        return json(route, 400, { __type: 'NotAuthorizedException' });
+      }
+      if (!account.confirmed) return json(route, 400, { __type: 'UserNotConfirmedException' });
+      return json(route, 200, issueTokens(true));
+    }
+    const accepted =
+      body.AuthFlow === 'REFRESH_TOKEN_AUTH' &&
+      !backend.refuseRefreshTokens &&
+      refreshTokens.has(params.REFRESH_TOKEN ?? '');
+    return accepted
+      ? json(route, 200, issueTokens(false))
+      : json(route, 400, { __type: 'NotAuthorizedException' });
+  }
+
+  /** The user pool API: one POST endpoint, the action in x-amz-target. */
+  async function userPool(route: Route, request: Request): Promise<void> {
     if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    const url = new URL(request.url());
-    if (url.pathname === '/oauth2/authorize' || url.pathname === '/signup') {
-      // The managed login page: the user signs in and Cognito redirects back with a code.
-      const back = new URL(url.searchParams.get('redirect_uri') ?? '');
-      back.search = new URLSearchParams({
-        code: 'e2e-code',
-        state: url.searchParams.get('state') ?? '',
-      }).toString();
-      return route.fulfill({ status: 302, headers: { location: back.toString() } });
+    const action = (request.headers()['x-amz-target'] ?? '').split('.').at(-1) ?? '';
+    const body = request.postDataJSON() as UserPoolRequest;
+    backend.userPoolCalls.push(body.AuthFlow ? `${action}:${body.AuthFlow}` : action);
+    if (body.ClientId !== E2E_BUILD_ENV.NEXT_PUBLIC_COGNITO_CLIENT_ID) {
+      return json(route, 400, { __type: 'ResourceNotFoundException' });
     }
-    if (url.pathname === '/logout') {
-      return route.fulfill({
-        status: 302,
-        headers: { location: url.searchParams.get('logout_uri') ?? appOrigin },
-      });
+    const username = body.Username ?? '';
+    switch (action) {
+      case 'InitiateAuth':
+        return initiateAuth(route, body);
+      case 'SignUp':
+        if (accounts.has(username)) return json(route, 400, { __type: 'UsernameExistsException' });
+        accounts.set(username, { password: body.Password ?? '', confirmed: false });
+        return json(route, 200, { UserConfirmed: false, UserSub: `sub-${username}` });
+      case 'ConfirmSignUp': {
+        const account = accounts.get(username);
+        if (!account) return json(route, 400, { __type: 'UserNotFoundException' });
+        if (body.ConfirmationCode !== CONFIRMATION_CODE) {
+          return json(route, 400, { __type: 'CodeMismatchException' });
+        }
+        account.confirmed = true;
+        return json(route, 200, {});
+      }
+      case 'RevokeToken':
+        backend.revoked.push(body.Token ?? '');
+        refreshTokens.delete(body.Token ?? '');
+        return json(route, 200, {});
+      default:
+        return json(route, 400, { __type: 'UnknownOperationException' });
     }
-    const form = new URLSearchParams(request.postData() ?? '');
-    if (url.pathname === '/oauth2/revoke') {
-      backend.revoked.push(form.get('token') ?? '');
-      currentRefreshToken = null;
-      return json(route, 200, {});
-    }
-    if (url.pathname === '/oauth2/token') {
-      backend.tokenRequests.push(form);
-      const accepted =
-        form.get('grant_type') === 'authorization_code'
-          ? form.get('code') === 'e2e-code' && Boolean(form.get('code_verifier'))
-          : !backend.refuseRefreshTokens && form.get('refresh_token') === currentRefreshToken;
-      return accepted
-        ? json(route, 200, issueTokens())
-        : json(route, 400, { error: 'invalid_grant' });
-    }
-    return json(route, 404, {});
   }
 
   await page.route(`${API}/**`, api);
-  await page.route(`${COGNITO}/**`, cognito);
+  await page.route(`${USER_POOL}/**`, userPool);
   return backend;
 }

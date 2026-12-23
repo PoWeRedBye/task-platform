@@ -1,22 +1,20 @@
 /**
- * Sign-in with the Cognito managed login pages: OAuth 2.0 authorization code flow with PKCE
- * for a public client (a static site cannot keep a secret), plus refresh-token renewal.
+ * Sign-up, sign-in and session renewal through the Cognito user pool API (JSON over HTTP, the
+ * same calls the AWS SDK makes), served locally by cognito-local:
  *
- * 1. startSignIn: create a PKCE verifier + random state, keep them in sessionStorage, redirect
- *    to Cognito (sign-in page, sign-up page or straight to Google).
- * 2. Cognito redirects back to /auth/callback/?code&state; completeSignIn checks the state
- *    (CSRF), exchanges the code at /oauth2/token with the verifier and keeps the refresh token.
- * 3. renewSession trades the refresh token for new tokens. The app client rotates refresh tokens:
- *    each one works once, and the new one replaces it.
+ * - signUp + confirmSignUp: create an account and confirm it with the emailed code (cognito-local
+ *   prints the code to its log instead of sending email).
+ * - signIn: InitiateAuth with USER_PASSWORD_AUTH; the password goes to the user pool over the
+ *   API, because cognito-local has no hosted login page.
+ * - renewSession: InitiateAuth with REFRESH_TOKEN_AUTH.
+ * - signOut: RevokeToken, which also invalidates the access tokens issued from it.
  *
  * Where tokens live: access and ID tokens only in memory (useAuth), never in storage. The refresh
  * token is in sessionStorage: it survives a reload of this tab, not the tab itself. Script running
  * on this origin could still read it, which is why the CSP allows no inline or third-party
- * scripts. Moving tokens into HttpOnly cookies needs a server on the site's own domain (see the
- * README, "Known technical debt").
+ * scripts.
  */
 import type { AuthConfig } from '@/lib/auth-config';
-import { navigateTo } from '@/lib/browser';
 
 export interface Session {
   accessToken: string;
@@ -27,94 +25,145 @@ export interface Session {
   email: string | null;
 }
 
-export type SignInMode = 'sign-in' | 'sign-up' | 'google';
+type AuthFailure = 'not-confirmed' | 'other';
 
-/** Sign-in failure with a message that is safe to show to users. */
+/** Failure with a message that is safe to show to users. */
 export class AuthError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** `not-confirmed`: the account exists but its email code was never entered. */
+    readonly reason: AuthFailure = 'other',
+  ) {
     super(message);
     this.name = 'AuthError';
   }
 }
 
-const PENDING_KEY = 'task-platform.pending-sign-in';
-const REFRESH_TOKEN_KEY = 'task-platform.refresh-token';
-/** Sessions stored by earlier versions of the app, with tokens in localStorage. */
-const LEGACY_SESSION_KEY = 'task-platform.session';
-const SCOPES = 'openid email profile';
-
-const INVALID_LINK = 'This sign-in link is invalid or has expired. Please sign in again.';
-const SIGN_IN_FAILED = 'Sign-in failed. Please try again.';
-const UNREACHABLE = 'Cannot reach the sign-in service. Check your connection.';
-
-interface PendingSignIn {
-  state: string;
-  verifier: string;
-}
-
-interface TokenResponse {
-  access_token?: unknown;
-  id_token?: unknown;
-  refresh_token?: unknown;
-  expires_in?: unknown;
-  error?: unknown;
-}
-
-interface Tokens {
-  session: Session;
-  refreshToken: string | null;
-}
-
-/** Saves a PKCE verifier and state for this tab and opens the Cognito page for `mode`. */
-export async function startSignIn(config: AuthConfig, mode: SignInMode): Promise<void> {
-  const { verifier, challenge } = await createPkcePair();
-  const state = randomString(16);
-  const pending: PendingSignIn = { state, verifier };
-  sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
-
-  const params = new URLSearchParams({
-    response_type: 'code',
-    client_id: config.clientId,
-    redirect_uri: callbackUrl(),
-    scope: SCOPES,
-    state,
-    code_challenge_method: 'S256',
-    code_challenge: challenge,
-  });
-  if (mode === 'google') params.set('identity_provider', 'Google');
-  // /signup opens the managed login page on its registration form; same parameters.
-  const path = mode === 'sign-up' ? '/signup' : '/oauth2/authorize';
-  navigateTo(`${config.domain}${path}?${params.toString()}`);
-}
-
-/**
- * Handles the redirect back from Cognito (the current URL): validates the state, exchanges the
- * code and keeps the refresh token for this tab. Rejects only with AuthError.
- */
-export async function completeSignIn(config: AuthConfig): Promise<void> {
-  const search = new URLSearchParams(window.location.search);
-  const pending = parsePending(sessionStorage.getItem(PENDING_KEY));
-  sessionStorage.removeItem(PENDING_KEY);
-
-  // Checked first: a redirect this tab did not start (possible CSRF or a crafted link) is never
-  // processed, so its parameters, including error_description, are never shown.
-  if (!pending || pending.state !== search.get('state')) throw new AuthError(INVALID_LINK);
-
-  const error = search.get('error');
-  if (error) {
-    throw new AuthError(error === 'access_denied' ? 'Sign-in was cancelled.' : SIGN_IN_FAILED);
+/** An error answer of the user pool API: `__type` names the exception. */
+class UserPoolError extends Error {
+  constructor(readonly type: string) {
+    super(type);
+    this.name = 'UserPoolError';
   }
-  const code = search.get('code');
-  if (!code) throw new AuthError(INVALID_LINK);
+}
 
-  const tokens = await requestTokens(config, {
-    grant_type: 'authorization_code',
-    code,
-    redirect_uri: callbackUrl(),
-    code_verifier: pending.verifier,
-  });
-  if (!tokens?.refreshToken) throw new AuthError(SIGN_IN_FAILED);
-  sessionStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken);
+const REFRESH_TOKEN_KEY = 'task-platform.refresh-token';
+
+const FAILED = 'Something went wrong. Please try again.';
+const UNREACHABLE = 'Cannot reach the sign-in service. Check your connection.';
+const WRONG_CREDENTIALS = 'Incorrect email or password.';
+
+interface AuthenticationResult {
+  AccessToken?: unknown;
+  IdToken?: unknown;
+  RefreshToken?: unknown;
+}
+
+/** POSTs one user pool API action; resolves to its JSON answer, rejects with UserPoolError. */
+async function callUserPool(
+  config: AuthConfig,
+  action: string,
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  let response: Response;
+  let answer: Record<string, unknown>;
+  try {
+    response = await fetch(`${config.endpoint}/`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-amz-json-1.1',
+        'x-amz-target': `AWSCognitoIdentityProviderService.${action}`,
+      },
+      body: JSON.stringify({ ...body, ClientId: config.clientId }),
+    });
+    answer = (await response.json()) as Record<string, unknown>;
+  } catch (cause) {
+    // A network failure rejects fetch with TypeError; a non-JSON body rejects json() with
+    // SyntaxError. Neither message is meant for users.
+    throw new AuthError(cause instanceof SyntaxError ? FAILED : UNREACHABLE);
+  }
+  if (!response.ok) {
+    // Real Cognito sends "Namespace#ExceptionName"; cognito-local the bare name.
+    const type = typeof answer.__type === 'string' ? answer.__type.split('#').at(-1) : undefined;
+    throw new UserPoolError(type ?? 'UnknownError');
+  }
+  return answer;
+}
+
+/** Turns user pool exceptions into user-facing messages; `messages` covers the call's own cases. */
+function toAuthError(cause: unknown, messages: Record<string, string>): AuthError {
+  if (cause instanceof AuthError) return cause;
+  if (cause instanceof UserPoolError) {
+    if (cause.type === 'UserNotConfirmedException') {
+      return new AuthError('Confirm your email address first.', 'not-confirmed');
+    }
+    if (cause.type === 'TooManyRequestsException' || cause.type === 'LimitExceededException') {
+      return new AuthError('Too many attempts. Please wait a moment and try again.');
+    }
+    return new AuthError(messages[cause.type] ?? FAILED);
+  }
+  return new AuthError(FAILED);
+}
+
+/** Creates an unconfirmed account; a code to confirm it goes to the email address. */
+export async function signUp(config: AuthConfig, email: string, password: string): Promise<void> {
+  try {
+    await callUserPool(config, 'SignUp', {
+      Username: email,
+      Password: password,
+      UserAttributes: [{ Name: 'email', Value: email }],
+    });
+  } catch (cause) {
+    throw toAuthError(cause, {
+      UsernameExistsException: 'An account with this email already exists. Sign in instead.',
+      InvalidPasswordException: 'This password is not allowed. Choose a longer one.',
+      InvalidParameterException: 'Enter a valid email address.',
+    });
+  }
+}
+
+/** Confirms an account with the code from the sign-up email. */
+export async function confirmSignUp(
+  config: AuthConfig,
+  email: string,
+  code: string,
+): Promise<void> {
+  try {
+    await callUserPool(config, 'ConfirmSignUp', { Username: email, ConfirmationCode: code });
+  } catch (cause) {
+    throw toAuthError(cause, {
+      CodeMismatchException: 'This code is not correct.',
+      ExpiredCodeException: 'This code has expired. Sign up again to get a new one.',
+      UserNotFoundException: 'No account with this email address.',
+    });
+  }
+}
+
+/** Signs in with email and password and keeps the refresh token for this tab. */
+export async function signIn(
+  config: AuthConfig,
+  email: string,
+  password: string,
+): Promise<Session> {
+  let result: AuthenticationResult | undefined;
+  try {
+    const answer = await callUserPool(config, 'InitiateAuth', {
+      AuthFlow: 'USER_PASSWORD_AUTH',
+      AuthParameters: { USERNAME: email, PASSWORD: password },
+    });
+    result = answer.AuthenticationResult as AuthenticationResult | undefined;
+  } catch (cause) {
+    // Wrong password and unknown user get the same message: no hint which accounts exist.
+    throw toAuthError(cause, {
+      NotAuthorizedException: WRONG_CREDENTIALS,
+      UserNotFoundException: WRONG_CREDENTIALS,
+      InvalidPasswordException: WRONG_CREDENTIALS,
+    });
+  }
+  const session = toSession(result);
+  if (!session || typeof result?.RefreshToken !== 'string') throw new AuthError(FAILED);
+  sessionStorage.setItem(REFRESH_TOKEN_KEY, result.RefreshToken);
+  return session;
 }
 
 /** Whether this tab holds a refresh token, i.e. a session that can be restored. */
@@ -123,151 +172,81 @@ export function hasRefreshToken(): boolean {
 }
 
 /**
- * Trades the stored refresh token for a new session and stores the rotated refresh token.
- * Resolves to null when there is no refresh token or Cognito no longer accepts it (expired,
- * revoked or already used); the token is then removed. Rejects with AuthError when Cognito
- * cannot be reached, keeping the token so a later attempt can succeed.
+ * Trades the stored refresh token for a new session. Resolves to null when there is no refresh
+ * token or the user pool no longer accepts it (expired or revoked); the token is then removed.
+ * Rejects with AuthError when the user pool cannot be reached, keeping the token so a later
+ * attempt can succeed.
  */
 export async function renewSession(config: AuthConfig): Promise<Session | null> {
   const refreshToken = sessionStorage.getItem(REFRESH_TOKEN_KEY);
   if (!refreshToken) return null;
-  const tokens = await requestTokens(config, {
-    grant_type: 'refresh_token',
-    refresh_token: refreshToken,
-  });
-  // Signed out meanwhile (the token is gone): do not store a session again.
-  if (sessionStorage.getItem(REFRESH_TOKEN_KEY) !== refreshToken) return null;
-  if (!tokens) {
-    sessionStorage.removeItem(REFRESH_TOKEN_KEY);
-    return null;
+  let result: AuthenticationResult | undefined;
+  try {
+    const answer = await callUserPool(config, 'InitiateAuth', {
+      AuthFlow: 'REFRESH_TOKEN_AUTH',
+      AuthParameters: { REFRESH_TOKEN: refreshToken },
+    });
+    result = answer.AuthenticationResult as AuthenticationResult | undefined;
+  } catch (cause) {
+    if (cause instanceof UserPoolError && cause.type === 'NotAuthorizedException') {
+      // This refresh token is dead; forget it unless the tab already holds another one.
+      if (sessionStorage.getItem(REFRESH_TOKEN_KEY) === refreshToken) {
+        sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+      }
+      return null;
+    }
+    throw toAuthError(cause, {});
   }
-  // With rotation Cognito returns a new refresh token; without it the old one stays valid.
-  sessionStorage.setItem(REFRESH_TOKEN_KEY, tokens.refreshToken ?? refreshToken);
-  return tokens.session;
+  // Signed out while the renewal was in flight: do not hand out a session again.
+  if (sessionStorage.getItem(REFRESH_TOKEN_KEY) !== refreshToken) return null;
+  const session = toSession(result);
+  if (!session) throw new AuthError(FAILED);
+  // Real Cognito may rotate the refresh token; cognito-local keeps the same one.
+  if (typeof result?.RefreshToken === 'string') {
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, result.RefreshToken);
+  }
+  return session;
 }
 
-/** Removes tokens that earlier versions of the app kept in localStorage. */
-export function removeLegacySession(): void {
-  localStorage.removeItem(LEGACY_SESSION_KEY);
-}
-
-/**
- * Revokes the refresh token (and every token issued from it), forgets it, and ends the Cognito
- * session too (otherwise "Sign in" would log straight back in).
- */
+/** Forgets the refresh token and revokes it (and every token issued from it). */
 export function signOut(config: AuthConfig): void {
   const refreshToken = sessionStorage.getItem(REFRESH_TOKEN_KEY);
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);
   if (refreshToken) {
-    // keepalive: the request completes even though the page navigates away right after.
-    fetch(`${config.domain}/oauth2/revoke`, {
-      method: 'POST',
-      keepalive: true,
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ token: refreshToken, client_id: config.clientId }).toString(),
-    }).catch(() => undefined);
+    // Best effort: the session is gone from this tab even if the revocation does not arrive.
+    callUserPool(config, 'RevokeToken', { Token: refreshToken }).catch(() => undefined);
   }
-  const params = new URLSearchParams({
-    client_id: config.clientId,
-    logout_uri: `${window.location.origin}/`,
-  });
-  navigateTo(`${config.domain}/logout?${params.toString()}`);
 }
 
-/**
- * POSTs to the token endpoint. Resolves to null when Cognito rejects the grant (`invalid_grant`:
- * a used, expired or revoked code or refresh token); rejects with AuthError on anything else.
- */
-async function requestTokens(
-  config: AuthConfig,
-  grant: Record<string, string>,
-): Promise<Tokens | null> {
-  let response: Response;
-  let body: TokenResponse;
-  try {
-    response = await fetch(`${config.domain}/oauth2/token`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ ...grant, client_id: config.clientId }).toString(),
-    });
-    body = (await response.json()) as TokenResponse;
-  } catch (cause) {
-    // A network failure rejects fetch with TypeError; a non-JSON body rejects json() with
-    // SyntaxError. Neither message is meant for users.
-    throw new AuthError(cause instanceof SyntaxError ? SIGN_IN_FAILED : UNREACHABLE);
-  }
-  if (!response.ok) {
-    if (body.error === 'invalid_grant') return null;
-    throw new AuthError(SIGN_IN_FAILED);
-  }
-  const { access_token: accessToken, id_token: idToken, expires_in: expiresIn } = body;
-  const claims = typeof idToken === 'string' ? readClaims(idToken) : null;
-  if (typeof accessToken !== 'string' || typeof expiresIn !== 'number' || !claims) {
-    throw new AuthError(SIGN_IN_FAILED);
-  }
+function toSession(result: AuthenticationResult | undefined): Session | null {
+  const accessToken = result?.AccessToken;
+  const idToken = result?.IdToken;
+  if (typeof accessToken !== 'string' || typeof idToken !== 'string') return null;
+  const access = readClaims(accessToken);
+  const id = readClaims(idToken);
+  if (typeof access?.exp !== 'number' || typeof id?.sub !== 'string') return null;
   return {
-    session: {
-      accessToken,
-      expiresAt: Date.now() + expiresIn * 1000,
-      userId: claims.sub,
-      email: claims.email,
-    },
-    refreshToken: typeof body.refresh_token === 'string' ? body.refresh_token : null,
+    accessToken,
+    expiresAt: access.exp * 1000,
+    userId: id.sub,
+    email: typeof id.email === 'string' ? id.email : null,
   };
 }
 
 /**
- * Redirect URI registered in the Cognito app client for this origin. Trailing slash because the
- * static export uses `trailingSlash: true` (a redirect from /auth/callback would be one hop more).
+ * Display, keying and timing only: reads claims without verifying the signature. The API never
+ * trusts this; it verifies the access token itself.
  */
-function callbackUrl(): string {
-  return `${window.location.origin}/auth/callback/`;
-}
-
-function base64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-}
-
-function randomString(byteLength: number): string {
-  return base64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
-}
-
-/** PKCE (RFC 7636, S256): 43-char verifier from 32 random bytes and its SHA-256 challenge. */
-async function createPkcePair(): Promise<{ verifier: string; challenge: string }> {
-  const verifier = randomString(32);
-  // The verifier is base64url, i.e. ASCII, so char codes are its UTF-8 bytes.
-  const data = Uint8Array.from(verifier, (char) => char.charCodeAt(0));
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return { verifier, challenge: base64Url(new Uint8Array(digest)) };
-}
-
-function parsePending(raw: string | null): PendingSignIn | null {
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw) as Partial<PendingSignIn>;
-    return typeof value.state === 'string' && typeof value.verifier === 'string'
-      ? { state: value.state, verifier: value.verifier }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Display and keying only: reads claims without verifying the signature. The API never trusts
- * this; it verifies the access token itself.
- */
-function readClaims(idToken: string): { sub: string; email: string | null } | null {
-  const payload = idToken.split('.')[1];
+function readClaims(token: string): Record<string, unknown> | null {
+  const payload = token.split('.')[1];
   if (!payload) return null;
   try {
     const binary = atob(payload.replaceAll('-', '+').replaceAll('_', '/'));
     const json = new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
-    const claims = JSON.parse(json) as { sub?: unknown; email?: unknown };
-    if (typeof claims.sub !== 'string') return null;
-    return { sub: claims.sub, email: typeof claims.email === 'string' ? claims.email : null };
+    const claims: unknown = JSON.parse(json);
+    return typeof claims === 'object' && claims !== null
+      ? (claims as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }

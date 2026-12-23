@@ -7,7 +7,6 @@ import { renderWithQuery } from '@test/support/query';
 
 import { AppShell } from './app-shell';
 
-jest.mock('@/lib/browser');
 jest.mock('@/lib/api-client', () => ({
   ...jest.requireActual<typeof import('@/lib/api-client')>('@/lib/api-client'),
   publicApiClient: { getHealth: jest.fn() },

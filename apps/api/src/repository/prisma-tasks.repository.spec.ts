@@ -8,7 +8,7 @@ import { PrismaTasksRepository } from './prisma-tasks.repository.js';
 const owner = 'user-sub-1';
 
 const row = {
-  id: '65f000000000000000000001',
+  id: '019465f0-0000-7000-8000-000000000100',
   title: 'Persisted',
   createdAt: new Date('2026-01-01T00:00:00Z'),
 };
@@ -114,14 +114,9 @@ describe('PrismaTasksRepository database outages', () => {
   it.each([
     ['initialization error', new Prisma.PrismaClientInitializationError('x', 'test')],
     ['P1001 cannot reach server', knownError('P1001')],
+    ['P1000 authentication failed', knownError('P1000')],
     ['P1017 server closed connection', knownError('P1017')],
-    [
-      'Mongo server selection timeout',
-      knownError(
-        'P2010',
-        'Raw query failed. Message: `Kind: Server selection timeout: No available servers`',
-      ),
-    ],
+    ['P2024 connection pool timeout', knownError('P2024')],
   ])('reports a %s as DatabaseUnavailableError', async (_label, error) => {
     const { task, repository } = setup();
     task.findMany.mockRejectedValue(error);

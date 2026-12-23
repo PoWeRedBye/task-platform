@@ -6,9 +6,8 @@ import type { AuthConfig } from '@/lib/auth-config';
 
 /** Same values as jest.env.ts. */
 export const testAuthConfig: AuthConfig = {
-  domain: 'https://tp-auth.auth.eu-north-1.amazoncognito.com',
+  endpoint: 'http://cognito.example:9229',
   clientId: 'client123',
-  googleEnabled: false,
 };
 
 export function makeTask(id: string, title: string): TaskDto {
@@ -34,26 +33,63 @@ function base64UrlJson(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
-/** Unsigned JWT-shaped ID token; the web app only reads its claims for display. */
-function makeIdToken(claims: Record<string, unknown>): string {
+/** Unsigned JWT-shaped token; the web app only reads its claims. */
+function makeJwt(claims: Record<string, unknown>): string {
   return `${base64UrlJson({ alg: 'RS256' })}.${base64UrlJson(claims)}.signature`;
 }
 
 /** sessionStorage key of the refresh token (the tab's sign-in). */
 export const REFRESH_TOKEN_KEY = 'task-platform.refresh-token';
 
-/** Token endpoint reply as Cognito sends it for a user. */
-export function tokenReply(
-  accessToken: string,
+/**
+ * Access token named `name` (kept in its `jti`, see tokenName) that expires `lifetimeSeconds`
+ * from now.
+ */
+function accessToken(name: string, lifetimeSeconds = 3600): string {
+  const now = Math.floor(Date.now() / 1000);
+  return makeJwt({ sub: 'user-ann', token_use: 'access', jti: name, exp: now + lifetimeSeconds });
+}
+
+/** The name an access token was made with (accessToken), or null. */
+export function tokenName(token: string | null): string | null {
+  const payload = token?.split('.')[1];
+  if (!payload) return null;
+  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { jti?: string };
+  return claims.jti ?? null;
+}
+
+/** InitiateAuth answer of the user pool API: tokens for a user. */
+export function authReply(
+  access: string,
   refreshToken: string | null,
   claims: Record<string, unknown> = { sub: 'user-ann', email: 'ann@example.com' },
 ): Response {
   return jsonReply(true, {
-    access_token: accessToken,
-    id_token: makeIdToken(claims),
-    expires_in: 3600,
-    ...(refreshToken ? { refresh_token: refreshToken } : {}),
+    AuthenticationResult: {
+      AccessToken: accessToken(access),
+      IdToken: makeJwt(claims),
+      ...(refreshToken ? { RefreshToken: refreshToken } : {}),
+    },
   });
+}
+
+/** Error answer of the user pool API, e.g. NotAuthorizedException. */
+export function userPoolError(type: string): Response {
+  return jsonReply(false, { __type: type, message: type });
+}
+
+/** `<action>` or `<action>:<AuthFlow>` of each call to the user pool API, in order. */
+export function userPoolCalls(fetchMock: jest.Mock): string[] {
+  return (fetchMock.mock.calls as [string, RequestInit | undefined][])
+    .filter(([url]) => url.startsWith(testAuthConfig.endpoint))
+    .map(([, init]) => {
+      const headers = new Headers(init?.headers);
+      const action = (headers.get('x-amz-target') ?? '').split('.').at(-1) ?? '';
+      const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
+        AuthFlow?: string;
+      };
+      return body.AuthFlow ? `${action}:${body.AuthFlow}` : action;
+    });
 }
 
 /** Minimal fetch Response for code that reads only `ok` and `json()` (jsdom has no Response). */

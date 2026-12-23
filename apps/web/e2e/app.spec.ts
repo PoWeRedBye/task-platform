@@ -1,13 +1,19 @@
 import type { Locator, Page } from '@playwright/test';
 
-import { USER_EMAIL } from './support/fake-backend';
+import { CONFIRMATION_CODE, USER_EMAIL, USER_PASSWORD } from './support/fake-backend';
 import { expect, test } from './support/test';
 
 const REFRESH_TOKEN_KEY = 'task-platform.refresh-token';
 
+async function fillSignIn(page: Page, email: string, password: string): Promise<void> {
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
 async function signIn(page: Page): Promise<void> {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await fillSignIn(page, USER_EMAIL, USER_PASSWORD);
   await expect(page.getByLabel('Account')).toContainText(USER_EMAIL);
 }
 
@@ -36,20 +42,11 @@ test('signed out: welcome page, API status and security headers', async ({
   expect(headers['x-frame-options']).toBe('DENY');
 });
 
-test('sign-in with PKCE keeps only the refresh token, in sessionStorage', async ({
-  page,
-  backend,
-}) => {
+test('sign-in keeps only the refresh token, in sessionStorage', async ({ page, backend }) => {
   await signIn(page);
 
-  // The callback exchanges the code and keeps the refresh token; the task page then trades it
-  // for the in-memory session, which rotates it.
-  const [exchange, restore] = backend.tokenRequests;
-  expect(exchange?.get('grant_type')).toBe('authorization_code');
-  expect(exchange?.get('code_verifier')).toMatch(/^[\w-]{43}$/);
-  expect(restore?.get('refresh_token')).toBe('refresh-1');
-  expect(new URL(page.url()).pathname).toBe('/');
-  expect(await storedRefreshToken(page)).toBe('refresh-2');
+  expect(backend.userPoolCalls).toEqual(['InitiateAuth:USER_PASSWORD_AUTH']);
+  expect(await storedRefreshToken(page)).toBe('refresh-1');
   const stored = await page.evaluate((): string[] =>
     [localStorage, sessionStorage].flatMap((storage) =>
       Array.from({ length: storage.length }, (_, index) =>
@@ -57,15 +54,78 @@ test('sign-in with PKCE keeps only the refresh token, in sessionStorage', async 
       ).filter((value) => value !== null),
     ),
   );
-  expect(stored.join()).not.toContain('access-');
+  // Access and ID tokens stay in memory: nothing JWT-shaped is stored.
+  expect(stored).toEqual(['refresh-1']);
 });
 
-test('create account opens the Cognito sign-up page', async ({ page, backend: _backend }) => {
+test('a wrong password shows a message and keeps the user signed out', async ({
+  page,
+  backend: _backend,
+}) => {
   await page.goto('/');
-  const signUp = page.waitForRequest((request) => request.url().includes('/signup?'));
+  await fillSignIn(page, USER_EMAIL, 'not the password');
+
+  await expect(page.getByRole('form', { name: 'Sign in' }).getByRole('alert')).toHaveText(
+    'Incorrect email or password.',
+  );
+  await expect(page.getByLabel('Account')).toHaveCount(0);
+  expect(await storedRefreshToken(page)).toBeNull();
+});
+
+test('create account, confirm with the code, then sign in', async ({ page, backend }) => {
+  const email = 'new-user@example.com';
+  const password = 'a new long password';
+  await page.goto('/');
+
   await page.getByRole('button', { name: 'Create account' }).click();
-  expect(new URL((await signUp).url()).searchParams.get('code_challenge_method')).toBe('S256');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill('too short');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('form', { name: 'Create account' }).getByRole('alert')).toHaveText(
+    'Use at least 12 characters for the password.',
+  );
+
+  await page.getByLabel('Password').fill(password);
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.getByRole('form', { name: 'Confirm account' })).toContainText(email);
+
+  // Signing in before confirming leads back to the code form.
+  await page.getByRole('button', { name: 'Back to sign in' }).click();
+  await fillSignIn(page, email, password);
+  await expect(page.getByRole('form', { name: 'Confirm account' })).toBeVisible();
+
+  await page.getByLabel('Confirmation code').fill('000000');
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  await expect(page.getByRole('form', { name: 'Confirm account' }).getByRole('alert')).toHaveText(
+    'This code is not correct.',
+  );
+  await page.getByLabel('Confirmation code').fill(CONFIRMATION_CODE);
+  await page.getByRole('button', { name: 'Confirm' }).click();
+  await expect(page.getByText('Your account is confirmed. Sign in to continue.')).toBeVisible();
+
+  await fillSignIn(page, email, password);
   await expect(page.getByLabel('Account')).toBeVisible();
+  expect(backend.userPoolCalls).toEqual([
+    'SignUp',
+    'InitiateAuth:USER_PASSWORD_AUTH',
+    'ConfirmSignUp',
+    'ConfirmSignUp',
+    'InitiateAuth:USER_PASSWORD_AUTH',
+  ]);
+});
+
+test('a slow sign-in is sent once however often the button is pressed', async ({
+  page,
+  backend,
+}) => {
+  await page.goto('/');
+  await page.getByLabel('Email').fill(USER_EMAIL);
+  await page.getByLabel('Password').fill(USER_PASSWORD);
+
+  await clickFiveTimesAtOnce(page.getByRole('button', { name: 'Sign in' }));
+
+  await expect(page.getByLabel('Account')).toBeVisible();
+  expect(backend.userPoolCalls).toEqual(['InitiateAuth:USER_PASSWORD_AUTH']);
 });
 
 test('tasks: validate, create, survive a reload, delete', async ({ page, backend }) => {
@@ -80,15 +140,14 @@ test('tasks: validate, create, survive a reload, delete', async ({ page, backend
   await expect(page.getByRole('list', { name: 'Tasks' }).getByText('Buy milk')).toBeVisible();
   await expect(page.getByLabel('New task')).toHaveValue('');
 
-  // A reload restores the session from the rotated refresh token.
+  // A reload restores the session from the refresh token of this tab.
   await page.reload();
   await expect(page.getByText('Buy milk')).toBeVisible();
-  expect(backend.tokenRequests.map((form) => form.get('grant_type'))).toEqual([
-    'authorization_code',
-    'refresh_token',
-    'refresh_token',
+  expect(backend.userPoolCalls).toEqual([
+    'InitiateAuth:USER_PASSWORD_AUTH',
+    'InitiateAuth:REFRESH_TOKEN_AUTH',
   ]);
-  expect(await storedRefreshToken(page)).toBe('refresh-3');
+  expect(await storedRefreshToken(page)).toBe('refresh-1');
 
   await page.getByRole('button', { name: 'Delete task "Buy milk"' }).click();
   await expect(page.getByText('No tasks yet')).toBeVisible();
@@ -105,11 +164,11 @@ test('a rejected access token is renewed and the request retried', async ({ page
   await page.getByRole('button', { name: 'Add task' }).click();
 
   await expect(page.getByText('After renewal')).toBeVisible();
-  expect(backend.tokenRequests.at(-1)?.get('grant_type')).toBe('refresh_token');
+  expect(backend.userPoolCalls.at(-1)).toBe('InitiateAuth:REFRESH_TOKEN_AUTH');
   await expect(page.getByLabel('Account')).toBeVisible();
 });
 
-test('a refresh token Cognito refuses ends the session with a notice', async ({
+test('a refresh token the user pool refuses ends the session with a notice', async ({
   page,
   backend,
 }) => {
@@ -132,16 +191,8 @@ test('sign out revokes the refresh token and returns to the welcome page', async
   await page.getByRole('button', { name: 'Sign out' }).click();
 
   await expect(page.getByRole('heading', { name: 'Your personal task list' })).toBeVisible();
-  expect(backend.revoked).toEqual(['refresh-2']);
+  expect(backend.revoked).toEqual(['refresh-1']);
   expect(await storedRefreshToken(page)).toBeNull();
-});
-
-test('a callback this tab did not start shows only a fixed message', async ({ page, backend }) => {
-  await page.goto('/auth/callback/?state=forged&error=server_error&error_description=Call%20us');
-
-  await expect(page.getByText('This sign-in link is invalid or has expired.')).toBeVisible();
-  await expect(page.locator('body')).not.toContainText('Call us');
-  expect(backend.tokenRequests).toEqual([]);
 });
 
 test('unknown paths get the 404 page with status 404', async ({ page, backend: _backend }) => {

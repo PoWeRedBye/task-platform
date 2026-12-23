@@ -190,10 +190,10 @@
             "name": "id",
             "required": true,
             "in": "path",
-            "description": "Task id (MongoDB ObjectId, 24 hexadecimal characters).",
+            "description": "Task id (UUID).",
             "schema": {
-              "pattern": "^[0-9a-fA-F]{24}$",
-              "example": "6b26e0a6a2cbc872127ed902",
+              "format": "uuid",
+              "example": "0194b26e-0a6a-72cb-8c87-2127ed902000",
               "type": "string"
             }
           }
@@ -338,7 +338,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "example": "6b26e0a6a2cbc872127ed902"
+            "example": "01946b26-e0a6-7a2c-8bc8-72127ed90200"
           },
           "title": {
             "type": "string",

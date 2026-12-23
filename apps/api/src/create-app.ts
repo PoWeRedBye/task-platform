@@ -18,7 +18,7 @@ interface CreatedApp {
   logger: JsonLogger;
 }
 
-/** Applies HTTP behaviour shared by the local server, the Lambda handler and tests. */
+/** Applies HTTP behaviour shared by the server and the HTTP tests. */
 export function configureApp(app: NestExpressApplication, logger: JsonLogger): void {
   app.disable('x-powered-by');
   // First: everything after it (logging, guard, handlers, filters) runs inside the context.
@@ -33,7 +33,7 @@ export function configureApp(app: NestExpressApplication, logger: JsonLogger): v
   app.enableShutdownHooks();
 }
 
-/** Builds the Nest application. Shared by the local entrypoint (main.ts) and Lambda (lambda.ts). */
+/** Builds the Nest application (used by main.ts). */
 export async function createApp(env: NodeJS.ProcessEnv = process.env): Promise<CreatedApp> {
   const config = loadConfig(env);
   const logger = new JsonLogger(config.LOG_LEVEL);

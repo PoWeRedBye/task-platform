@@ -1,27 +1,25 @@
-// MongoDB schema. Synchronised with `prisma db push` (Prisma Migrate is not used with MongoDB).
+// PostgreSQL schema. Changes go through Prisma Migrate: `make db-migrate NAME=<change>` creates a
+// migration in prisma/migrations (committed), `make db-deploy` applies pending ones.
 
 generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
   moduleFormat        = "esm"
   importFileExtension = "js"
-  // Lambda runs Amazon Linux 2023 on arm64 (Graviton). "native" covers local dev and CI.
-  binaryTargets = ["native", "linux-arm64-openssl-3.0.x"]
 }
 
 datasource db {
-  provider = "mongodb"
-  url      = env("DATABASE_URL")
+  provider = "postgresql"
 }
 
 model Task {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  id        String   @id @default(uuid(7)) @db.Uuid
   /// Cognito `sub` of the user who owns the task.
-  ownerId   String
+  ownerId   String   @map("owner_id")
   title     String
-  createdAt DateTime @default(now())
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  // Serves the only list query: one owner's tasks, newest first.
-  @@index([ownerId, createdAt(sort: Desc)])
+  // Serves the only list query: one owner's tasks, newest first, keyset-paginated on (createdAt, id).
+  @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("tasks")
 }

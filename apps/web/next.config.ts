@@ -7,7 +7,7 @@ if (process.env.NODE_ENV === 'production' && !process.env.NEXT_PUBLIC_API_URL) {
 }
 
 const nextConfig: NextConfig = {
-  // Fully static site (no Node server) so it can be hosted on Cloudflare Pages.
+  // Fully static site (no Node server): any static host can serve it.
   output: 'export',
   // next/image optimisation needs a server; static export serves images as-is.
   images: { unoptimized: true },

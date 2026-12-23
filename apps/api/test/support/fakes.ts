@@ -30,7 +30,7 @@ export class InMemoryTasksRepository extends TasksRepository {
     if (this.failWith) return Promise.reject(this.failWith);
     this.sequence += 1;
     const created = {
-      id: this.sequence.toString(16).padStart(24, '0'),
+      id: `0194f000-0000-7000-8000-${this.sequence.toString(16).padStart(12, '0')}`,
       ownerId: task.ownerId,
       title: task.title,
       createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, this.sequence)),

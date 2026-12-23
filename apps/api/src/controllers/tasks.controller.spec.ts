@@ -49,7 +49,7 @@ describe('TasksController', () => {
     const { setHeader, response } = fakeResponse();
     const next = {
       createdAt: new Date('2026-02-03T04:05:06.000Z'),
-      id: '6b26e0a6a2cbc872127ed902',
+      id: '01946b26-e0a6-7a2c-8bc8-72127ed90200',
     };
     service.list.mockResolvedValue({ items: [], next });
 
@@ -78,18 +78,18 @@ describe('TasksController', () => {
     const { service, controller } = await setup();
     service.delete.mockResolvedValue(true);
     await expect(
-      controller.remove(user, { id: '6b26e0a6a2cbc872127ed902' }),
+      controller.remove(user, { id: '01946b26-e0a6-7a2c-8bc8-72127ed90200' }),
     ).resolves.toBeUndefined();
-    expect(service.delete).toHaveBeenCalledWith(user, '6b26e0a6a2cbc872127ed902');
+    expect(service.delete).toHaveBeenCalledWith(user, '01946b26-e0a6-7a2c-8bc8-72127ed90200');
   });
 
   it('throws 404 in the API error shape when the task does not exist', async () => {
     const { service, controller } = await setup();
     service.delete.mockResolvedValue(false);
-    await expect(controller.remove(user, { id: '6b26e0a6a2cbc872127ed902' })).rejects.toMatchObject(
-      {
-        response: { statusCode: 404, error: 'Not Found', message: 'Task not found' },
-      },
-    );
+    await expect(
+      controller.remove(user, { id: '01946b26-e0a6-7a2c-8bc8-72127ed90200' }),
+    ).rejects.toMatchObject({
+      response: { statusCode: 404, error: 'Not Found', message: 'Task not found' },
+    });
   });
 });

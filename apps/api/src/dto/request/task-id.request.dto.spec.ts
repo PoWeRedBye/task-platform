@@ -10,14 +10,17 @@ function messages(id: unknown): string[] {
 }
 
 describe('TaskIdRequestDto', () => {
-  it('accepts a MongoDB ObjectId', () => {
-    expect(messages('6b26e0a6a2cbc872127ed902')).toEqual([]);
-  });
+  it.each(['0194b26e-0a6a-72cb-8c87-2127ed902000', '6f1c2d3e-4b5a-4c6d-8e7f-8091a2b3c4d5'])(
+    'accepts the UUID %s',
+    (id) => {
+      expect(messages(id)).toEqual([]);
+    },
+  );
 
-  it.each(['abc', '6b26e0a6a2cbc872127ed90z', '6b26e0a6a2cbc872127ed9021', ''])(
+  it.each(['abc', '6b26e0a6a2cbc872127ed902', '0194b26e-0a6a-72cb-8c87-2127ed90200z', ''])(
     'rejects %j',
     (id) => {
-      expect(messages(id)).toEqual(['Task id must be a 24-character hexadecimal ObjectId']);
+      expect(messages(id)).toEqual(['Task id must be a UUID']);
     },
   );
 });

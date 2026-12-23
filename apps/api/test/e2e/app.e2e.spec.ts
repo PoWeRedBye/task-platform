@@ -70,7 +70,9 @@ describe('API (e2e, in-memory repository)', () => {
   it('POST /tasks creates a trimmed task and GET /tasks lists it', async () => {
     const created = await api().post('/tasks').send({ title: '  Plan sprint ' }).expect(201);
     expect(created.body).toEqual({
-      id: expect.stringMatching(/^[0-9a-f]{24}$/) as unknown,
+      id: expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+      ) as unknown,
       title: 'Plan sprint',
       createdAt: expect.any(String) as unknown,
     });
@@ -159,7 +161,7 @@ describe('API (e2e, in-memory repository)', () => {
 
   it('returns 503 without internals when the database is unavailable', async () => {
     repository.failWith = new DatabaseUnavailableError({
-      cause: new Error('mongodb://user:pw@host down'),
+      cause: new Error('postgresql://user:pw@host down'),
     });
     const response = await api().get('/tasks').expect(503);
     expect(response.body).toEqual({
@@ -167,7 +169,7 @@ describe('API (e2e, in-memory repository)', () => {
       error: 'Service Unavailable',
       message: 'Service temporarily unavailable',
     });
-    expect(JSON.stringify(response.body)).not.toContain('mongodb');
+    expect(JSON.stringify(response.body)).not.toContain('postgresql');
   });
 
   it('returns 500 with a generic message for unexpected errors', async () => {
@@ -190,7 +192,7 @@ describe('API (e2e, in-memory repository)', () => {
   });
 
   it('DELETE /tasks/:id returns 404 for an unknown or already deleted task', async () => {
-    const response = await api().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(404);
+    const response = await api().delete('/tasks/01946b26-e0a6-7a2c-8bc8-72127ed90200').expect(404);
     expect(response.body).toEqual({
       statusCode: 404,
       error: 'Not Found',
@@ -206,7 +208,7 @@ describe('API (e2e, in-memory repository)', () => {
 
   it('DELETE /tasks/:id returns 503 when the database is unavailable', async () => {
     repository.failWith = new DatabaseUnavailableError();
-    await api().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(503);
+    await api().delete('/tasks/01946b26-e0a6-7a2c-8bc8-72127ed90200').expect(503);
   });
 
   it('returns 404 in the API error shape for unknown routes', async () => {
@@ -252,7 +254,7 @@ describe('API (e2e, in-memory repository)', () => {
     it('rejects writes without a token before touching the database', async () => {
       repository.failWith = new Error('must not be called');
       await http().post('/tasks').send({ title: 'x' }).expect(401);
-      await http().delete('/tasks/6b26e0a6a2cbc872127ed902').expect(401);
+      await http().delete('/tasks/01946b26-e0a6-7a2c-8bc8-72127ed90200').expect(401);
     });
 
     it("lists only the caller's own tasks", async () => {

@@ -1,8 +1,8 @@
 import { loadConfig } from './env-config.js';
 
 const validEnv = {
-  DATABASE_URL: 'mongodb+srv://user:secret@cluster.example.net/db',
-  COGNITO_USER_POOL_ID: 'eu-north-1_AbC123xyz',
+  DATABASE_URL: 'postgresql://user:secret@db.example.net:5432/tasks',
+  COGNITO_ISSUER: 'https://cognito-idp.eu-north-1.amazonaws.com/eu-north-1_AbC123xyz',
   COGNITO_CLIENT_ID: '1example23456789abcdefghij',
 };
 
@@ -11,7 +11,7 @@ describe('loadConfig', () => {
     expect(loadConfig(validEnv)).toEqual({
       PORT: 3000,
       DATABASE_URL: validEnv.DATABASE_URL,
-      COGNITO_USER_POOL_ID: validEnv.COGNITO_USER_POOL_ID,
+      COGNITO_ISSUER: validEnv.COGNITO_ISSUER,
       COGNITO_CLIENT_ID: validEnv.COGNITO_CLIENT_ID,
       CORS_ORIGINS: ['http://localhost:3001'],
       LOG_LEVEL: 'info',
@@ -40,10 +40,16 @@ describe('loadConfig', () => {
     expect(() => loadConfig({})).toThrow(/DATABASE_URL/);
   });
 
-  it('rejects non-MongoDB connection strings', () => {
-    expect(() => loadConfig({ ...validEnv, DATABASE_URL: 'postgres://localhost/db' })).toThrow(
-      /DATABASE_URL: DATABASE_URL must be a MongoDB connection string/,
+  it('rejects non-PostgreSQL connection strings', () => {
+    expect(() => loadConfig({ ...validEnv, DATABASE_URL: 'mongodb://localhost/db' })).toThrow(
+      /DATABASE_URL: DATABASE_URL must be a PostgreSQL connection string/,
     );
+  });
+
+  it('accepts both postgres:// and postgresql:// URLs', () => {
+    expect(loadConfig({ ...validEnv, DATABASE_URL: 'postgres://u:p@localhost/db' })).toMatchObject({
+      DATABASE_URL: 'postgres://u:p@localhost/db',
+    });
   });
 
   it.each([
@@ -67,8 +73,13 @@ describe('loadConfig', () => {
   });
 
   it.each([
-    ['COGNITO_USER_POOL_ID', undefined, /COGNITO_USER_POOL_ID is required/],
-    ['COGNITO_USER_POOL_ID', 'not-a-pool', /COGNITO_USER_POOL_ID must look like/],
+    ['COGNITO_ISSUER', undefined, /COGNITO_ISSUER is required/],
+    ['COGNITO_ISSUER', 'local_taskplatform', /COGNITO_ISSUER must look like/],
+    [
+      'COGNITO_ISSUER',
+      'http://localhost:9229/local_taskplatform/',
+      /COGNITO_ISSUER must look like/,
+    ],
     ['COGNITO_CLIENT_ID', undefined, /COGNITO_CLIENT_ID is required/],
     ['COGNITO_CLIENT_ID', 'has spaces', /COGNITO_CLIENT_ID must be alphanumeric/],
   ])('rejects %s=%s', (name, value, message) => {

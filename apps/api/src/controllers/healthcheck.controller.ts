@@ -5,9 +5,7 @@ import { Public } from '../common/decorators/index.js';
 import { HealthResponseDto, HealthStatus } from '../dto/response/index.js';
 
 /**
- * Liveness check: answers without touching the database so it stays cheap and
- * fast for deploy smoke tests. In Lambda, uptime is the age of the current
- * execution environment, not of the whole deployment.
+ * Liveness check: answers without touching the database so it stays cheap and fast.
  */
 @ApiTags('health')
 @Public()

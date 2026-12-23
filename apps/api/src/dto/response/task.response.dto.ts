@@ -4,7 +4,7 @@ import type { Task } from '../../interfaces/index.js';
 
 /** Task as returned by the API. Dates are ISO 8601 strings on the wire. */
 export class TaskResponseDto {
-  @ApiProperty({ example: '6b26e0a6a2cbc872127ed902' })
+  @ApiProperty({ example: '01946b26-e0a6-7a2c-8bc8-72127ed90200' })
   id: string;
 
   @ApiProperty({ example: 'Implement authentication' })

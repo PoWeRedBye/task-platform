@@ -5,14 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3001",
-    "build": "next build && node scripts/write-headers.mjs && node scripts/write-version.mjs",
+    "build": "next build && node scripts/write-headers.mjs",
     "start": "npx --yes serve@14 out -l 3001",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "jest",
     "test:coverage": "jest --coverage",
-    "e2e": "playwright test --project=browser",
-    "e2e:live": "E2E_LIVE=1 playwright test --project=live"
+    "e2e": "playwright test --project=browser"
   },
   "dependencies": {
     "@tanstack/react-query": "5.108.7",

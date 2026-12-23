@@ -1,45 +1,52 @@
-# Local development dependencies. Production uses MongoDB Atlas.
-# Prisma requires MongoDB to run as a replica set, so a single-node set is
-# initialised by the healthcheck on first start.
+# Local development stack: everything the app needs runs here, nothing in the cloud.
+#   make up    start (Postgres :5432, cognito-local :9229)
+#   make down  stop; `make reset` also deletes the data volumes
+# Credentials below are local-only development values, not secrets.
 services:
-  mongo:
-    image: mongo:8.0
-    command: ['--replSet', 'rs0', '--bind_ip_all', '--port', '27017']
+  postgres:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_USER: task_platform
+      POSTGRES_PASSWORD: task_platform
+      POSTGRES_DB: task_platform
     ports:
-      - '127.0.0.1:27017:27017'
+      - '127.0.0.1:5432:5432'
     volumes:
-      - mongo-data:/data/db
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U task_platform -d task_platform']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Copies the fixed user pool (local_taskplatform) and app client (taskplatformweb) into the
+  # cognito-local volume on first start; later starts keep the users created since.
+  cognito-seed:
+    image: busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command: ['sh', '-c', '[ -e /data/db ] || cp -r /seed/. /data/']
+    volumes:
+      - ./infrastructure/local/cognito:/seed:ro
+      - cognito-data:/data
+
+  # Emulates the Cognito user pool API (sign-up, sign-in, refresh, revoke) and its JWKS.
+  # It has no hosted UI and sends no email: confirmation codes are printed to its log
+  # (`make auth-codes`).
+  cognito:
+    image: jagregory/cognito-local:5.3.0@sha256:a5ad30d01da5016a38535a717f6e1642d1b37f886a7b17e90b67f6e5ad134831
+    ports:
+      - '127.0.0.1:9229:9229'
+    volumes:
+      - cognito-data:/app/.cognito
+    depends_on:
+      cognito-seed:
+        condition: service_completed_successfully
     healthcheck:
       test:
-        - CMD
-        - mongosh
-        - --quiet
-        - --eval
-        - "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }).ok }"
-      interval: 5s
-      timeout: 10s
-      retries: 20
-      start_period: 5s
-
-  # Lambda container image served through the Lambda Runtime Interface Emulator
-  # bundled in the AWS base image. Start with: make docker-run
-  api-lambda:
-    profiles: ['lambda']
-    image: task-platform-api:local
-    build:
-      context: .
-      dockerfile: apps/api/Dockerfile
-    environment:
-      DATABASE_URL: mongodb://host.docker.internal:27017/task-platform?replicaSet=rs0&directConnection=true
-      # Placeholders: /health works without them; task routes need a real pool (see apps/api/.env).
-      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:-eu-north-1_LocalPool}
-      COGNITO_CLIENT_ID: ${COGNITO_CLIENT_ID:-localclient}
-      LOG_LEVEL: info
-    ports:
-      - '127.0.0.1:9000:8080'
-    depends_on:
-      mongo:
-        condition: service_healthy
+        ['CMD', 'wget', '-qO-', 'http://127.0.0.1:9229/local_taskplatform/.well-known/jwks.json']
+      interval: 2s
+      timeout: 5s
+      retries: 30
 
 volumes:
-  mongo-data:
+  postgres-data:
+  cognito-data:

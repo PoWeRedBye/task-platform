@@ -1,4 +1,4 @@
-name: CI / Deploy API
+name: CI
 
 on:
   pull_request:
@@ -11,14 +11,11 @@ permissions: {}
 
 concurrency:
   group: ci-${{ github.ref }}
-  # Never cancel a running deploy half-way; PR runs can be superseded.
+  # A newer run of a PR supersedes the older one; runs on main all finish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  AWS_REGION: eu-north-1
-  TF_IN_AUTOMATION: 'true'
   NEXT_TELEMETRY_DISABLED: '1'
-  CHECKPOINT_DISABLE: '1'
 
 jobs:
   # Quality gates run as separate jobs so each shows up as its own status check on a PR.
@@ -119,8 +116,10 @@ jobs:
       - uses: ./.github/actions/setup
       - run: pnpm run build
         env:
-          # Placeholder so the static export compiles; Cloudflare Pages sets the real URL.
-          NEXT_PUBLIC_API_URL: https://api.example.invalid
+          # The local stack's addresses, as in apps/web/.env.example.
+          NEXT_PUBLIC_API_URL: http://localhost:3000
+          NEXT_PUBLIC_COGNITO_ENDPOINT: http://localhost:9229
+          NEXT_PUBLIC_COGNITO_CLIENT_ID: taskplatformweb
 
   browser:
     name: Browser tests (Playwright)
@@ -135,7 +134,7 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Install Chromium
         run: pnpm --filter @task-platform/web exec playwright install --with-deps chromium
-      # The production build (static export with its CSP) against a fake API and Cognito.
+      # The production build (static export with its CSP) against a fake API and user pool.
       - run: pnpm --filter @task-platform/web e2e
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -189,92 +188,48 @@ jobs:
       - name: actionlint (includes shellcheck for run scripts)
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -no-color
 
-  terraform:
-    name: Terraform fmt, validate, test
+  stack-e2e:
+    name: Stack e2e (API + Postgres + cognito-local)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    defaults:
-      run:
-        working-directory: infrastructure/terraform
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: 1.17.3
-          terraform_wrapper: false
-      - run: terraform fmt -check -recursive
-      - run: terraform init -backend=false -input=false -lockfile=readonly
-      - run: terraform validate
-      # Offline plan assertions against a mocked AWS provider: no credentials needed.
-      - run: terraform test
-      # The state bucket config (infrastructure/bootstrap): format and validate only.
-      - name: Validate the state bucket config
-        working-directory: infrastructure/bootstrap
-        run: |
-          terraform fmt -check
-          terraform init -backend=false -input=false -lockfile=readonly
-          terraform validate
-
-  docker:
-    name: Build Lambda image
-    # Native arm64 runner: the Lambda runs on Graviton. If arm64 runners are not
-    # available for this repository, use ubuntu-24.04 with docker/setup-qemu-action.
-    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      DATABASE_URL: postgresql://task_platform:task_platform@localhost:5432/task_platform?connect_timeout=5
+      COGNITO_ISSUER: http://localhost:9229/local_taskplatform
+      COGNITO_CLIENT_ID: taskplatformweb
+      CORS_ORIGINS: http://localhost:3001
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build image (not pushed)
-        run: >
-          docker buildx build
-          --platform linux/arm64
-          --provenance=false --sbom=false
-          --file apps/api/Dockerfile
-          --tag task-platform-api:${{ github.sha }}
-          --load .
-      - name: Smoke test with the Lambda Runtime Interface Emulator
+      - uses: ./.github/actions/setup
+      # The same compose file as local development (images pinned by digest).
+      - name: Start Postgres and cognito-local
+        run: docker compose up -d --wait
+      - name: Apply the database migrations
+        run: pnpm --filter @task-platform/api db:deploy
+      - name: Build and start the API
         run: |
-          docker run -d --name api -p 9000:8080 \
-            -e DATABASE_URL='mongodb://127.0.0.1:1/smoke?serverSelectionTimeoutMS=1000' \
-            -e COGNITO_USER_POOL_ID='eu-north-1_SmokeTest' \
-            -e COGNITO_CLIENT_ID='smoketest' \
-            task-platform-api:${{ github.sha }}
-          sleep 3
-          # shellcheck disable=SC2016 # $default is a literal value in the event JSON
-          event='{"version":"2.0","rawPath":"/health","rawQueryString":"","headers":{"host":"local"},"requestContext":{"http":{"method":"GET","path":"/health","sourceIp":"127.0.0.1"},"requestId":"ci","stage":"$default"},"isBase64Encoded":false}'
-          response=$(curl -sf -XPOST localhost:9000/2015-03-31/functions/function/invocations -d "$event")
-          echo "$response"
-          echo "$response" | jq -e '.statusCode == 200 and (.body | fromjson | .status == "ok")'
-          # Task routes must reject requests without a token (auth is wired into the bundle).
-          response=$(curl -sf -XPOST localhost:9000/2015-03-31/functions/function/invocations -d "${event//\/health//tasks}")
-          echo "$response"
-          echo "$response" | jq -e '.statusCode == 401'
-      - if: failure()
-        run: docker logs api || true
-      # The deploy job pushes exactly this image (the one that passed the smoke test), not a rebuild.
-      - name: Save the tested image for the deploy job
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+          pnpm --filter @task-platform/api build
+          nohup node apps/api/dist/main.js > api.log 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS http://localhost:3000/health && exit 0
+            sleep 1
+          done
+          echo "::error::the API did not become healthy"
+          exit 1
+      # Two users signed in through cognito-local: auth, ownership, isolation in both directions,
+      # pagination; every check prints PASS/FAIL, and the run deletes only its own tasks.
+      - name: End-to-end checks
+        run: apps/api/scripts/e2e-stack.sh
+        env:
+          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+      - name: API and stack logs
+        if: failure()
         run: |
-          mkdir -p image
-          docker image inspect --format '{{.Id}}' "task-platform-api:${{ github.sha }}" > image/id.txt
-          docker save "task-platform-api:${{ github.sha }}" | gzip -1 > image/image.tar.gz
-          echo "image $(cat image/id.txt), $(du -h image/image.tar.gz | cut -f1) compressed"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          name: lambda-image
-          path: image/
-          retention-days: 1
-          compression-level: 0 # already gzipped
-          if-no-files-found: error
+          cat api.log || true
+          docker compose logs || true
 
   # Single required status check for the main-branch ruleset: green only if every gate passed.
   ci-passed:
@@ -292,8 +247,7 @@ jobs:
         api-types,
         audit,
         workflow-lint,
-        terraform,
-        docker,
+        stack-e2e,
       ]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -307,189 +261,3 @@ jobs:
           for result in $RESULTS; do
             [ "$result" = success ] || exit 1
           done
-
-  deploy:
-    name: Deploy API to Lambda
-    needs: [ci-passed]
-    # Only trusted code on main deploys. Pull requests (including forks) never reach
-    # this job, and the IAM trust policy only accepts the "production" environment.
-    # DEPLOY_ENABLED is a repository variable, set to 'true' once the AWS bootstrap
-    # (Terraform + first image) is done; until then main stays green without deploying.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
-    environment: production
-    permissions:
-      contents: read
-      id-token: write # OIDC token for AWS; no long-lived keys
-    env:
-      FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
-      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
-      IMAGE_TAG: ${{ github.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check deployment configuration
-        run: |
-          for name in FUNCTION_NAME ECR_REPOSITORY; do
-            if [ -z "${!name}" ]; then echo "::error::Missing environment variable $name (set it in the GitHub 'production' environment)"; exit 1; fi
-          done
-          if [ -z "$AWS_DEPLOY_ROLE_ARN" ]; then echo "::error::Missing AWS_DEPLOY_ROLE_ARN"; exit 1; fi
-          # The live e2e check is part of every deploy: without its two test users nothing is deployed.
-          for name in E2E_USERNAME E2E_PASSWORD E2E_OTHER_USERNAME E2E_OTHER_PASSWORD; do
-            if [ -z "${!name}" ]; then echo "::error::Missing secret $name (set it in the GitHub 'production' environment)"; exit 1; fi
-          done
-        env:
-          AWS_DEPLOY_ROLE_ARN: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
-          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
-      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-          role-session-name: gha-${{ github.run_id }}
-      - id: ecr
-        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: lambda-image
-          path: image
-      - name: Push the tested image, tagged with the commit SHA
-        env:
-          REGISTRY: ${{ steps.ecr.outputs.registry }}
-        run: |
-          image="$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          # The image the docker job built and smoke-tested, not a rebuild: same image id.
-          docker load --input image/image.tar.gz
-          loaded=$(docker image inspect --format '{{.Id}}' "task-platform-api:$IMAGE_TAG")
-          if [ "$loaded" != "$(cat image/id.txt)" ]; then
-            echo "::error::Loaded image $loaded is not the tested image $(cat image/id.txt)"; exit 1
-          fi
-          docker tag "task-platform-api:$IMAGE_TAG" "$image"
-          docker push "$image"
-          # Lambda accepts a single image manifest only, never an index (multi-manifest).
-          media_type=$(aws ecr batch-get-image --repository-name "$ECR_REPOSITORY" \
-            --image-ids imageTag="$IMAGE_TAG" --query 'images[0].imageManifestMediaType' --output text)
-          echo "pushed $image ($loaded, $media_type)"
-          case "$media_type" in
-            application/vnd.docker.distribution.manifest.v2+json | application/vnd.oci.image.manifest.v1+json) ;;
-            *) echo "::error::ECR manifest type $media_type is not a single image manifest"; exit 1 ;;
-          esac
-          echo "IMAGE_URI=$image" >> "$GITHUB_ENV"
-      - name: Update Lambda function
-        run: |
-          previous=$(aws lambda get-function --function-name "$FUNCTION_NAME" --query 'Code.ImageUri' --output text)
-          echo "PREVIOUS_IMAGE_URI=$previous" >> "$GITHUB_ENV"
-          aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$IMAGE_URI" > /dev/null
-          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
-      - name: Post-deployment health check
-        run: |
-          url=$(aws lambda get-function-url-config --function-name "$FUNCTION_NAME" --query FunctionUrl --output text)
-          for attempt in 1 2 3 4 5; do
-            if body=$(curl -sf --max-time 15 "${url%/}/health") && echo "$body" | jq -e '.status == "ok"' > /dev/null; then
-              echo "Healthy: $body"; exit 0
-            fi
-            echo "Attempt $attempt failed, retrying..."; sleep 5
-          done
-          echo "::error::Health check failed after deployment"; exit 1
-      # Real user, real token, real database: create, list, delete. A failure rolls back.
-      - name: End-to-end check against the deployed API
-        env:
-          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
-          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
-          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-        run: apps/api/scripts/e2e-live.sh
-      # Never leave test tasks behind, even when the check or the deploy failed half-way.
-      # Only this run's namespace ("[e2e <run id>-<attempt>] …"). A failed cleanup only warns: it
-      # must not trigger the rollback of an image that passed its checks.
-      - name: Remove e2e test data
-        if: always() && env.IMAGE_URI != ''
-        env:
-          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
-          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
-          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-        run: apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"
-      - name: Roll back to the previous image
-        # Also when the job is cancelled or times out: the new image must not stay live unchecked.
-        if: (failure() || cancelled()) && env.PREVIOUS_IMAGE_URI != ''
-        run: |
-          echo "::warning::Rolling back to $PREVIOUS_IMAGE_URI"
-          aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$PREVIOUS_IMAGE_URI" > /dev/null
-          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME"
-          # Delete the failed image so the ECR lifecycle policy (keep the newest N) never expires
-          # the live one. Compared by tag: a re-run of the live commit must keep its image.
-          if [ "${PREVIOUS_IMAGE_URI##*:}" != "$IMAGE_TAG" ]; then
-            aws ecr batch-delete-image --repository-name "$ECR_REPOSITORY" \
-              --image-ids imageTag="$IMAGE_TAG" --query 'length(imageIds)' --output text \
-              | xargs -I{} echo "deleted {} image(s) tagged $IMAGE_TAG"
-          fi
-
-  live-browser-check:
-    name: Live browser check (Playwright)
-    needs: [deploy]
-    # Separate from the deploy job: a problem of the web build must not roll back the API.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: production
-    permissions:
-      contents: read
-      id-token: write # OIDC token for AWS (Cognito sign-in of the e2e user)
-    env:
-      FUNCTION_NAME: ${{ vars.LAMBDA_FUNCTION_NAME }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-        with:
-          prepare: 'false'
-      - name: Check e2e configuration
-        env:
-          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
-          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
-        run: |
-          for name in E2E_USERNAME E2E_PASSWORD E2E_OTHER_USERNAME E2E_OTHER_PASSWORD; do
-            if [ -z "${!name}" ]; then echo "::error::Missing secret $name (set it in the GitHub 'production' environment)"; exit 1; fi
-          done
-      - name: Install Chromium
-        run: pnpm --filter @task-platform/web exec playwright install --with-deps chromium
-      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-          role-session-name: gha-browser-${{ github.run_id }}
-      - name: Browser check of the deployed site
-        env:
-          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-          EXPECTED_VERSION: ${{ github.sha }}
-          CI: 'true'
-        run: apps/web/scripts/e2e-live-browser.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: playwright-live-report
-          path: apps/web/playwright-report
-          retention-days: 7
-      # Never leave test tasks behind (the spec deletes its task, this covers a failure half-way).
-      # Only this run's namespace: the same E2E_RUN_ID as the check above.
-      - name: Remove e2e test data
-        if: always()
-        env:
-          E2E_USERNAME: ${{ secrets.E2E_USERNAME }}
-          E2E_PASSWORD: ${{ secrets.E2E_PASSWORD }}
-          E2E_OTHER_USERNAME: ${{ secrets.E2E_OTHER_USERNAME }}
-          E2E_OTHER_PASSWORD: ${{ secrets.E2E_OTHER_PASSWORD }}
-          E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-        run: apps/api/scripts/e2e-live.sh --cleanup || echo "::warning::e2e cleanup failed"

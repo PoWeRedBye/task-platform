@@ -1,4 +1,4 @@
-// Builds the Cloudflare Pages `_headers` file for the static export.
+// Builds the `_headers` file (static host format) for the static export.
 // Kept free of I/O so it can be unit tested; scripts/write-headers.mjs writes it to out/_headers.
 import { createHash } from 'node:crypto';
 
@@ -21,14 +21,14 @@ export function inlineScriptHashes(html) {
 
 /**
  * @param {string | undefined} apiUrl NEXT_PUBLIC_API_URL used for the build
- * @param {string | undefined} cognitoDomain NEXT_PUBLIC_COGNITO_DOMAIN (token endpoint host)
+ * @param {string | undefined} cognitoEndpoint NEXT_PUBLIC_COGNITO_ENDPOINT (user pool API)
  * @param {readonly string[]} scriptHashes hashes of every inline script in the export
  * @returns {string} contents of the `_headers` file
  */
-export function buildHeadersFile(apiUrl, cognitoDomain, scriptHashes) {
+export function buildHeadersFile(apiUrl, cognitoEndpoint, scriptHashes) {
   const apiOrigin = new URL(apiUrl || DEFAULT_API_URL).origin;
-  // The browser exchanges the sign-in code for tokens at <cognito domain>/oauth2/token.
-  const peers = cognitoDomain ? [apiOrigin, new URL(cognitoDomain).origin] : [apiOrigin];
+  // The browser signs in, renews and signs out through the user pool API.
+  const peers = cognitoEndpoint ? [apiOrigin, new URL(cognitoEndpoint).origin] : [apiOrigin];
   const hashes = [...new Set(scriptHashes)].sort();
 
   const csp = [
@@ -40,7 +40,7 @@ export function buildHeadersFile(apiUrl, cognitoDomain, scriptHashes) {
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    // Network peers: the task API (Lambda Function URL) and Cognito's token endpoint.
+    // Network peers: the task API and the user pool API (cognito-local).
     `connect-src 'self' ${peers.join(' ')}`,
     "object-src 'none'",
     "base-uri 'self'",

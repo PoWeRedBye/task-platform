@@ -27,9 +27,7 @@ export function AuthenticatedApp({ config }: Readonly<AuthenticatedAppProps>) {
 
   if (status === 'loading') return <LoadingPanel label="Loading…" />;
   if (!session) {
-    return (
-      <SignedOutPanel notice={notice} googleEnabled={config.googleEnabled} onSignIn={signIn} />
-    );
+    return <SignedOutPanel notice={notice} onSignIn={signIn} />;
   }
   return (
     <>

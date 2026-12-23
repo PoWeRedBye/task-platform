@@ -1,8 +1,9 @@
-// End-to-end check against a deployed API with the access tokens of two real Cognito users.
+// End-to-end check of a running API with the access tokens of two real users of the user pool.
 // Creates tasks as both, verifies list/delete/ownership behaviour, and always removes what it made.
+// e2e-stack.sh signs the users in against the local stack and runs this script.
 //
-//   API_URL=… ACCESS_TOKEN=… OTHER_ACCESS_TOKEN=… [E2E_RUN_ID=…] node e2e-live.mjs        # checks
-//   API_URL=… ACCESS_TOKEN=… OTHER_ACCESS_TOKEN=… E2E_RUN_ID=… node e2e-live.mjs --cleanup # cleanup
+//   API_URL=… ACCESS_TOKEN=… OTHER_ACCESS_TOKEN=… [E2E_RUN_ID=…] node e2e-stack.mjs        # checks
+//   API_URL=… ACCESS_TOKEN=… OTHER_ACCESS_TOKEN=… E2E_RUN_ID=… node e2e-stack.mjs --cleanup # cleanup
 //
 // Every task of a run is titled "[e2e <run id>] …" (in CI the run id is
 // "<GitHub run id>-<attempt>"). Cleanup deletes only the tasks of this namespace, so it never

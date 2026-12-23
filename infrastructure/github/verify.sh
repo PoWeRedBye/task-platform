@@ -13,8 +13,6 @@ echo
 echo "== Fork PR workflow approval"
 gh api "repos/$repo/actions/permissions/fork-pr-contributor-approval"
 echo
-echo "== Environment production: branch policies"
-gh api "repos/$repo/environments/production/deployment-branch-policies" --jq '.branch_policies[] | "\(.type): \(.name)"'
 echo "== Rules in effect on main (as GitHub evaluates them)"
 gh api "repos/$repo/rules/branches/main" --jq '.[] | "\(.type) \(.parameters // {} | tostring)"'
 echo "== Ruleset bypass actors"

@@ -8,7 +8,7 @@ const user: AuthenticatedUser = { id: 'user-sub-1' };
 
 function makeTask(n: number): Task {
   return {
-    id: `65f0000000000000000000${String(n).padStart(2, '0')}`,
+    id: `0194f000-0000-7000-8000-0000000000${String(n).padStart(2, '0')}`,
     title: `Task ${String(n)}`,
     createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 60 - n)),
   };
@@ -28,7 +28,10 @@ function setup() {
 describe('TasksService', () => {
   it('asks for one task more than the page to learn whether another page follows', async () => {
     const { repository, service } = setup();
-    const after = { createdAt: new Date('2026-02-01T00:00:00Z'), id: '65f0000000000000000000ff' };
+    const after = {
+      createdAt: new Date('2026-02-01T00:00:00Z'),
+      id: '019465f0-0000-7000-8000-00000000ff00',
+    };
     repository.findPage.mockResolvedValue([]);
 
     await service.list(user, { limit: 2, after });

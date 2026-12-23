@@ -1,6 +1,9 @@
 import { decodeTaskCursor, encodeTaskCursor } from './task-cursor.js';
 
-const cursor = { createdAt: new Date('2026-12-21T10:00:00.123Z'), id: '6b26e0a6a2cbc872127ed902' };
+const cursor = {
+  createdAt: new Date('2026-12-21T10:00:00.123Z'),
+  id: '01946b26-e0a6-7a2c-8bc8-72127ed90200',
+};
 
 function encodeRaw(value: unknown): string {
   return Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -23,7 +26,7 @@ describe('task cursor', () => {
     ['an id of another type', encodeRaw(['2026-12-21T10:00:00.123Z', 5])],
     ['an invalid date', encodeRaw(['yesterday', cursor.id])],
     ['a date not in ISO form', encodeRaw(['2026-12-21', cursor.id])],
-    ['an overlong value', 'a'.repeat(101)],
+    ['an overlong value', 'a'.repeat(121)],
     ['an empty value', ''],
   ])('rejects %s', (_case, value) => {
     expect(decodeTaskCursor(value)).toBeNull();
