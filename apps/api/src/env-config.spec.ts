@@ -41,7 +41,7 @@ describe('loadConfig', () => {
   });
 
   it('rejects non-PostgreSQL connection strings', () => {
-    expect(() => loadConfig({ ...validEnv, DATABASE_URL: 'mongodb://localhost/db' })).toThrow(
+    expect(() => loadConfig({ ...validEnv, DATABASE_URL: 'mysql://localhost/db' })).toThrow(
       /DATABASE_URL: DATABASE_URL must be a PostgreSQL connection string/,
     );
   });
