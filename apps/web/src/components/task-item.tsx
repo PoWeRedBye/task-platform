@@ -39,14 +39,14 @@ export function TaskItem({ task, onDelete }: Readonly<TaskItemProps>) {
   }
 
   return (
-    <li className="task-list__item" aria-busy={deleting || undefined}>
-      <div className="task-list__main">
-        <span className="task-list__title">{task.title}</span>
-        <time className="task-list__date" dateTime={task.createdAt}>
+    <li className="item-list__item" aria-busy={deleting || undefined}>
+      <div className="item-list__main">
+        <span className="item-list__title">{task.title}</span>
+        <time className="item-list__date" dateTime={task.createdAt}>
           {dateFormatter.format(new Date(task.createdAt))}
         </time>
         {error && (
-          <p className="task-list__error" role="alert">
+          <p className="item-list__error" role="alert">
             {error}
           </p>
         )}

@@ -23,8 +23,11 @@ const target = new URL('_headers', out);
 writeFileSync(
   target,
   buildHeadersFile(
-    process.env.NEXT_PUBLIC_API_URL,
-    process.env.NEXT_PUBLIC_COGNITO_ENDPOINT,
+    {
+      apiUrl: process.env.NEXT_PUBLIC_API_URL,
+      identityUrl: process.env.NEXT_PUBLIC_IDENTITY_URL,
+      cognitoEndpoint: process.env.NEXT_PUBLIC_COGNITO_ENDPOINT,
+    },
     hashes,
   ),
 );

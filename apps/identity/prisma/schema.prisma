@@ -1,0 +1,58 @@
+// PostgreSQL schema of the identity service (its own database, `identity`). Changes go through
+// Prisma Migrate: `make db-migrate APP=identity NAME=<change>` creates a migration in
+// prisma/migrations (committed); `make up` applies pending ones.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// A team. Its creator is the admin: the only member who can invite, remove members or delete it.
+model Group {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  name        String
+  /// Cognito `sub` of the admin (always a member too).
+  adminId     String       @map("admin_id")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  members     Membership[]
+  invitations Invitation[]
+
+  @@map("groups")
+}
+
+/// A user's membership. The user id is the primary key: a user is in at most one group.
+model Membership {
+  /// Cognito `sub` of the member.
+  userId   String   @id @map("user_id")
+  groupId  String   @map("group_id") @db.Uuid
+  /// Email address when the user joined, shown in the member list.
+  email    String
+  joinedAt DateTime @default(now()) @map("joined_at") @db.Timestamptz(3)
+  group    Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, joinedAt])
+  @@map("memberships")
+}
+
+/// A pending invitation to a group, addressed to an email address (lower case). Accepting or
+/// declining deletes it.
+model Invitation {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  groupId        String   @map("group_id") @db.Uuid
+  email          String
+  /// Email address of the admin who sent it, shown to the invitee.
+  invitedByEmail String   @map("invited_by_email")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  group          Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, email])
+  // Serves "invitations addressed to me", newest first.
+  @@index([email, createdAt(sort: Desc)])
+  @@map("invitations")
+}

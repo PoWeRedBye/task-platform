@@ -1,6 +1,6 @@
 import { TASK_TITLE_MAX_LENGTH } from '@task-platform/api-types-generator';
 
-type TaskTitleCheck = { ok: true; title: string } | { ok: false; error: string };
+type TaskTitleCheck = { ok: true; value: string } | { ok: false; error: string };
 
 /**
  * Client-side mirror of the API's CreateTaskRequestDto rules, for instant feedback.
@@ -12,5 +12,5 @@ export function checkTaskTitle(raw: string): TaskTitleCheck {
   if (title.length > TASK_TITLE_MAX_LENGTH) {
     return { ok: false, error: `Title must be at most ${TASK_TITLE_MAX_LENGTH} characters` };
   }
-  return { ok: true, title };
+  return { ok: true, value: title };
 }

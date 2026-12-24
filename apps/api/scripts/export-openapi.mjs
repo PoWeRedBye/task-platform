@@ -6,8 +6,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import 'reflect-metadata';
 
+import { JsonLogger } from '@task-platform/nest-common';
+
 import { AppModule } from '../dist/app.module.js';
-import { JsonLogger } from '../dist/common/logging/json-logger.js';
 import { loadConfig } from '../dist/env-config.js';
 import { buildOpenApiDocument } from '../dist/swagger.js';
 

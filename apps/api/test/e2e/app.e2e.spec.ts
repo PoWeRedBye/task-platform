@@ -2,17 +2,19 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 
-import { AppModule } from '../../src/app.module.js';
 import {
+  AccessTokenVerifier,
   DatabaseUnavailableError,
   IdentityProviderUnavailableError,
-} from '../../src/common/errors/index.js';
-import { JsonLogger } from '../../src/common/logging/index.js';
-import { configureApp } from '../../src/create-app.js';
+  JsonLogger,
+  configureApp,
+} from '@task-platform/nest-common';
+import { FakeAccessTokenVerifier, captureLogs } from '@task-platform/nest-common/testing';
+
+import { AppModule } from '../../src/app.module.js';
 import { loadConfig } from '../../src/env-config.js';
 import { TasksRepository } from '../../src/repository/index.js';
-import { AccessTokenVerifier } from '../../src/services/index.js';
-import { FakeAccessTokenVerifier, InMemoryTasksRepository, captureLogs } from '../support/fakes.js';
+import { InMemoryTasksRepository } from '../support/fakes.js';
 import { TEST_ENV } from '../support/test-env.js';
 
 /**

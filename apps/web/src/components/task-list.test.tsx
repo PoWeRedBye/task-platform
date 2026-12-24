@@ -12,7 +12,7 @@ describe('TaskList', () => {
     );
 
     const items = within(screen.getByRole('list', { name: 'Tasks' })).getAllByRole('listitem');
-    expect(items.map((item) => item.querySelector('.task-list__title')?.textContent)).toEqual([
+    expect(items.map((item) => item.querySelector('.item-list__title')?.textContent)).toEqual([
       'First',
       'Second',
     ]);

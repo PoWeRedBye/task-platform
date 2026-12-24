@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 /** Values baked into the static export for the browser tests; e2e/support/fake-backend.ts serves them. */
 export const E2E_BUILD_ENV = {
   NEXT_PUBLIC_API_URL: 'https://api.e2e.test',
+  NEXT_PUBLIC_IDENTITY_URL: 'https://identity.e2e.test',
   NEXT_PUBLIC_COGNITO_ENDPOINT: 'https://auth.e2e.test',
   NEXT_PUBLIC_COGNITO_CLIENT_ID: 'e2e-client',
 };
@@ -12,7 +13,7 @@ const isCi = Boolean(process.env.CI);
 
 /**
  * The production build (static export with its real CSP and security headers) in Chromium,
- * against a fake API and user pool (page.route). Runs in CI for every change.
+ * against a fake API, identity service and user pool (page.route). Runs in CI for every change.
  */
 export default defineConfig({
   testDir: 'e2e',

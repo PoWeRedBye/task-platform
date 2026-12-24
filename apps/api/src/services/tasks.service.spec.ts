@@ -1,6 +1,8 @@
 import { jest } from '@jest/globals';
 
-import type { AuthenticatedUser, Task } from '../interfaces/index.js';
+import type { AuthenticatedUser } from '@task-platform/nest-common';
+
+import type { Task } from '../interfaces/index.js';
 import type { TasksRepository } from '../repository/index.js';
 import { TasksService } from './tasks.service.js';
 

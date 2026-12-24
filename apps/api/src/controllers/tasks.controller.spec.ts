@@ -2,9 +2,10 @@ import { jest } from '@jest/globals';
 import { Test } from '@nestjs/testing';
 import type { Response } from 'express';
 
+import type { AuthenticatedUser } from '@task-platform/nest-common';
+
 import { decodeTaskCursor } from '../common/pagination/index.js';
 import { ListTasksRequestDto } from '../dto/request/index.js';
-import type { AuthenticatedUser } from '../interfaces/index.js';
 import { TasksService } from '../services/index.js';
 import { TasksController } from './tasks.controller.js';
 

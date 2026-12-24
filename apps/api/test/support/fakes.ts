@@ -1,15 +1,5 @@
-import { jest } from '@jest/globals';
-
-import { InvalidAccessTokenError } from '../../src/common/errors/index.js';
-import type {
-  AuthenticatedUser,
-  NewTask,
-  Task,
-  TaskCursor,
-  TaskPageQuery,
-} from '../../src/interfaces/index.js';
+import type { NewTask, Task, TaskCursor, TaskPageQuery } from '../../src/interfaces/index.js';
 import { TasksRepository } from '../../src/repository/index.js';
-import { AccessTokenVerifier } from '../../src/services/index.js';
 
 /** In-memory TasksRepository for tests that exercise the HTTP stack without a database. */
 export class InMemoryTasksRepository extends TasksRepository {
@@ -50,36 +40,6 @@ export class InMemoryTasksRepository extends TasksRepository {
 
 function withoutOwner({ id, title, createdAt }: Task): Task {
   return { id, title, createdAt };
-}
-
-/**
- * Token verifier for tests: `test.<id>` is a valid token for user <id>, anything else is
- * rejected like an invalid Cognito token. `failWith` simulates an unreachable JWKS endpoint.
- */
-export class FakeAccessTokenVerifier extends AccessTokenVerifier {
-  failWith: Error | undefined;
-
-  verify(token: string): Promise<AuthenticatedUser> {
-    if (this.failWith) return Promise.reject(this.failWith);
-    const match = /^test\.(.+)$/.exec(token);
-    if (!match?.[1]) return Promise.reject(new InvalidAccessTokenError());
-    return Promise.resolve({ id: match[1] });
-  }
-}
-
-/**
- * Captures what JsonLogger writes to stdout as parsed JSON lines for the rest of the test.
- * The stdout spy is removed after each test (test/support/setup-after-env.ts).
- */
-export function captureLogs(): { lines: Record<string, unknown>[] } {
-  const lines: Record<string, unknown>[] = [];
-  jest.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
-    for (const line of String(chunk).split('\n')) {
-      if (line.startsWith('{')) lines.push(JSON.parse(line) as Record<string, unknown>);
-    }
-    return true;
-  });
-  return { lines };
 }
 
 /** Same order as the Prisma repository: createdAt descending, then id descending. */

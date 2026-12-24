@@ -1,8 +1,9 @@
 import { jest } from '@jest/globals';
 
-import { captureLogs } from '../../test/support/fakes.js';
+import { JsonLogger } from '@task-platform/nest-common';
+import { captureLogs } from '@task-platform/nest-common/testing';
+
 import { TEST_ENV } from '../../test/support/test-env.js';
-import { JsonLogger } from '../common/logging/index.js';
 import { loadConfig } from '../env-config.js';
 import { PrismaService } from './prisma.service.js';
 

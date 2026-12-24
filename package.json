@@ -8,7 +8,7 @@
     "node": ">=26.0.0"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter @task-platform/api --filter @task-platform/web run dev",
+    "dev": "pnpm --parallel --filter @task-platform/api --filter @task-platform/identity --filter @task-platform/web run dev",
     "build": "pnpm -r run build",
     "lint": "pnpm -r run lint",
     "unused": "knip --no-progress",
@@ -30,6 +30,7 @@
     "knip": "^6.57.0",
     "lint-staged": "17.7.0",
     "prettier": "3.10.3",
+    "supports-color": "10.2.2",
     "ts-jest": "29.4.15",
     "typescript": "6.0.3"
   }

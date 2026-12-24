@@ -2,9 +2,9 @@ import type { OnModuleDestroy } from '@nestjs/common';
 import { Inject, Injectable } from '@nestjs/common';
 import { PrismaPg } from '@prisma/adapter-pg';
 
-import { JsonLogger } from '../common/logging/index.js';
-import type { AppConfig } from '../env-config.js';
-import { APP_CONFIG } from '../env-config.js';
+import type { ServiceConfig } from '@task-platform/nest-common';
+import { APP_CONFIG, JsonLogger } from '@task-platform/nest-common';
+
 import { PrismaClient } from '../generated/prisma/client.js';
 
 /**
@@ -14,7 +14,7 @@ import { PrismaClient } from '../generated/prisma/client.js';
  */
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleDestroy {
-  constructor(@Inject(APP_CONFIG) config: AppConfig, logger: JsonLogger) {
+  constructor(@Inject(APP_CONFIG) config: ServiceConfig, logger: JsonLogger) {
     super({
       adapter: new PrismaPg({ connectionString: config.DATABASE_URL }),
       log: config.PRISMA_LOG_QUERIES ? [{ emit: 'event', level: 'query' }] : [],

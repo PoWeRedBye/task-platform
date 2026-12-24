@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 
 const DEFAULT_API_URL = 'http://localhost:3000';
+const DEFAULT_IDENTITY_URL = 'http://localhost:3002';
 
 // Inline <script> elements: no src attribute. Next.js static export bootstraps React with them.
 const INLINE_SCRIPT = /<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/g;
@@ -20,15 +21,18 @@ export function inlineScriptHashes(html) {
 }
 
 /**
- * @param {string | undefined} apiUrl NEXT_PUBLIC_API_URL used for the build
- * @param {string | undefined} cognitoEndpoint NEXT_PUBLIC_COGNITO_ENDPOINT (user pool API)
+ * @param {{ apiUrl?: string, identityUrl?: string, cognitoEndpoint?: string }} urls the
+ *   NEXT_PUBLIC_API_URL, NEXT_PUBLIC_IDENTITY_URL and NEXT_PUBLIC_COGNITO_ENDPOINT of the build
  * @param {readonly string[]} scriptHashes hashes of every inline script in the export
  * @returns {string} contents of the `_headers` file
  */
-export function buildHeadersFile(apiUrl, cognitoEndpoint, scriptHashes) {
-  const apiOrigin = new URL(apiUrl || DEFAULT_API_URL).origin;
-  // The browser signs in, renews and signs out through the user pool API.
-  const peers = cognitoEndpoint ? [apiOrigin, new URL(cognitoEndpoint).origin] : [apiOrigin];
+export function buildHeadersFile({ apiUrl, identityUrl, cognitoEndpoint }, scriptHashes) {
+  const peers = [
+    new URL(apiUrl || DEFAULT_API_URL).origin,
+    new URL(identityUrl || DEFAULT_IDENTITY_URL).origin,
+    // The browser signs in, renews and signs out through the user pool API.
+    ...(cognitoEndpoint ? [new URL(cognitoEndpoint).origin] : []),
+  ];
   const hashes = [...new Set(scriptHashes)].sort();
 
   const csp = [
@@ -40,8 +44,8 @@ export function buildHeadersFile(apiUrl, cognitoEndpoint, scriptHashes) {
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    // Network peers: the task API and the user pool API (cognito-local).
-    `connect-src 'self' ${peers.join(' ')}`,
+    // Network peers: the task API, the identity service and the user pool API (cognito-local).
+    `connect-src 'self' ${[...new Set(peers)].join(' ')}`,
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

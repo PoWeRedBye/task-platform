@@ -40,7 +40,8 @@ export interface ApiClient {
   deleteTask(id: string): Promise<void>;
 }
 
-interface ApiClientAuth {
+/** How a client gets and renews the signed-in user's access token. */
+export interface ClientAuth {
   /** Current access token, or null when signed out (the request is then sent without one). */
   getAccessToken: () => string | null;
   /**
@@ -50,7 +51,7 @@ interface ApiClientAuth {
   renewAccessToken: (rejectedToken: string) => Promise<string | null>;
 }
 
-/** The part of an openapi-fetch result this client needs (success and error variants both fit). */
+/** The part of an openapi-fetch result a client needs (success and error variants both fit). */
 interface FetchResult<T> {
   data?: T;
   error?: unknown;
@@ -62,17 +63,17 @@ type Perform<T> = (init: {
   headers: Record<string, string>;
 }) => Promise<FetchResult<T>>;
 
-/**
- * Typed client generated from the API's OpenAPI document (paths, bodies and responses are
- * checked at compile time), plus timeouts and user-facing error messages.
- */
-export function createApiClient(auth?: ApiClientAuth): ApiClient {
-  const client = createClient<paths>({
-    baseUrl: trimTrailingSlashes(API_URL),
-    // Resolved per request, not captured once, so the global fetch can be replaced (tests).
-    fetch: (request) => fetch(request),
-  });
+/** Sends one openapi-fetch request with the token, a timeout and one renewal on 401. */
+export type Send = <T>(
+  perform: Perform<T>,
+  callerSignal?: AbortSignal,
+) => Promise<{ data: T; response: Response }>;
 
+/**
+ * The request handling every service client shares: the access token, a timeout, one retry with
+ * a renewed token after 401, and user-facing error messages (ApiError).
+ */
+export function createSender(auth?: ClientAuth): Send {
   async function attempt<T>(
     perform: Perform<T>,
     signal: AbortSignal,
@@ -94,7 +95,7 @@ export function createApiClient(auth?: ApiClientAuth): ApiClient {
     }
   }
 
-  async function send<T>(
+  return async function send<T>(
     perform: Perform<T>,
     callerSignal?: AbortSignal,
   ): Promise<{ data: T; response: Response }> {
@@ -111,9 +112,22 @@ export function createApiClient(auth?: ApiClientAuth): ApiClient {
       }
     }
     if (!result.response.ok) throw toApiError(result.response, result.error);
-    // Typed by the generated paths; undefined only for 204 No Content (deleteTask).
+    // Typed by the generated paths; undefined only for 204 No Content (deletes).
     return { data: result.data as T, response: result.response };
-  }
+  };
+}
+
+/**
+ * Typed client generated from the API's OpenAPI document (paths, bodies and responses are
+ * checked at compile time), plus timeouts and user-facing error messages.
+ */
+export function createApiClient(auth?: ClientAuth): ApiClient {
+  const client = createClient<paths>({
+    baseUrl: trimTrailingSlashes(API_URL),
+    // Resolved per request, not captured once, so the global fetch can be replaced (tests).
+    fetch: (request) => fetch(request),
+  });
+  const send = createSender(auth);
 
   return {
     getHealth: async (signal) => (await send((init) => client.GET('/health', init), signal)).data,
@@ -134,7 +148,7 @@ export function createApiClient(auth?: ApiClientAuth): ApiClient {
 }
 
 /** Linear-time equivalent of `url.replace(/\/+$/, '')` (the regex backtracks on long slash runs). */
-function trimTrailingSlashes(url: string): string {
+export function trimTrailingSlashes(url: string): string {
   let end = url.length;
   while (end > 0 && url[end - 1] === '/') end -= 1;
   return url.slice(0, end);

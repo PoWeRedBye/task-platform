@@ -3,16 +3,21 @@ import type { Page, Request, Route } from '@playwright/test';
 import type { TaskDto } from '@task-platform/api-types-generator';
 
 import { E2E_BUILD_ENV } from '../../playwright.config';
+import type { FakeIdentity } from './fake-identity';
+import { fakeIdentity } from './fake-identity';
 
 const API = E2E_BUILD_ENV.NEXT_PUBLIC_API_URL;
+const IDENTITY = E2E_BUILD_ENV.NEXT_PUBLIC_IDENTITY_URL;
 const USER_POOL = E2E_BUILD_ENV.NEXT_PUBLIC_COGNITO_ENDPOINT;
 export const USER_EMAIL = 'e2e-user@example.com';
 export const USER_PASSWORD = 'e2e password 123';
 /** The confirmation code the fake user pool "emails" for every sign-up. */
 export const CONFIRMATION_CODE = '123456';
 
-/** Fake API + user pool for one page. Tests read and steer it through these fields. */
+/** Fake API, identity service and user pool for one page. Tests read and steer it through these fields. */
 export interface FakeBackend {
+  /** The identity service: the user's group, members and invitations. */
+  identity: FakeIdentity;
   tasks: TaskDto[];
   /** User pool calls, as `<action>` or `InitiateAuth:<AuthFlow>`, in order. */
   userPoolCalls: string[];
@@ -48,7 +53,9 @@ interface UserPoolRequest {
 }
 
 export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBackend> {
+  const identity = fakeIdentity(USER_EMAIL, (route, status, body) => json(route, status, body));
   const backend: FakeBackend = {
+    identity: identity.state,
     tasks: [],
     userPoolCalls: [],
     revoked: [],
@@ -139,6 +146,19 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
     return json(route, 404, { statusCode: 404, error: 'Not Found', message: 'Not found' });
   }
 
+  /** Same CORS and token check as the API, then the identity routes. */
+  async function identityService(route: Route, request: Request): Promise<void> {
+    if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (new URL(request.url()).pathname === '/health') {
+      return json(route, 200, { status: 'ok', uptime: 1 });
+    }
+    const token = request.headers().authorization?.replace(/^Bearer /, '') ?? '';
+    if (!validAccessTokens.has(token)) {
+      return json(route, 401, { statusCode: 401, error: 'Unauthorized', message: 'Invalid token' });
+    }
+    return identity.handle(route, request);
+  }
+
   function initiateAuth(route: Route, body: UserPoolRequest): Promise<void> {
     const params = body.AuthParameters ?? {};
     if (body.AuthFlow === 'USER_PASSWORD_AUTH') {
@@ -194,6 +214,7 @@ export async function fakeBackend(page: Page, appOrigin: string): Promise<FakeBa
   }
 
   await page.route(`${API}/**`, api);
+  await page.route(`${IDENTITY}/**`, identityService);
   await page.route(`${USER_POOL}/**`, userPool);
   return backend;
 }

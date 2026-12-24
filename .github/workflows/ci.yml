@@ -87,20 +87,26 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      # Jest enforces an 80 % threshold (statements, branches, functions, lines) in the API and
-      # the web app and fails the job below it.
+      # Jest enforces an 80 % threshold (statements, branches, functions, lines) in every package
+      # (API, identity, nest-common, web) and fails the job below it.
       - run: pnpm run test:coverage
       - name: Coverage summary
         if: always()
         run: >
           node .github/scripts/coverage-summary.mjs 80
           api=apps/api/coverage/coverage-summary.json
+          identity=apps/identity/coverage/coverage-summary.json
+          nest-common=libs/nest-common/coverage/coverage-summary.json
           web=apps/web/coverage/coverage-summary.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: api-coverage
-          path: apps/api/coverage/lcov-report
+          name: coverage
+          path: |
+            apps/api/coverage/lcov-report
+            apps/identity/coverage/lcov-report
+            libs/nest-common/coverage/lcov-report
+            apps/web/coverage/lcov-report
           retention-days: 7
 
   build:
@@ -118,6 +124,7 @@ jobs:
         env:
           # The local stack's addresses, as in apps/web/.env.example.
           NEXT_PUBLIC_API_URL: http://localhost:3000
+          NEXT_PUBLIC_IDENTITY_URL: http://localhost:3002
           NEXT_PUBLIC_COGNITO_ENDPOINT: http://localhost:9229
           NEXT_PUBLIC_COGNITO_CLIENT_ID: taskplatformweb
 
@@ -189,13 +196,14 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -no-color
 
   stack-e2e:
-    name: Stack e2e (API + Postgres + cognito-local)
+    name: Stack e2e (API + identity + Postgres + cognito-local)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
     env:
       DATABASE_URL: postgresql://task_platform:task_platform@localhost:5432/task_platform?connect_timeout=5
+      IDENTITY_DATABASE_URL: postgresql://task_platform:task_platform@localhost:5432/identity?connect_timeout=5
       COGNITO_ISSUER: http://localhost:9229/local_taskplatform
       COGNITO_CLIENT_ID: taskplatformweb
       CORS_ORIGINS: http://localhost:3001
@@ -208,27 +216,37 @@ jobs:
       - name: Start Postgres and cognito-local
         run: docker compose up -d --wait
       - name: Apply the database migrations
-        run: pnpm --filter @task-platform/api db:deploy
-      - name: Build and start the API
         run: |
-          pnpm --filter @task-platform/api build
+          pnpm --filter @task-platform/api db:deploy
+          DATABASE_URL="$IDENTITY_DATABASE_URL" pnpm --filter @task-platform/identity db:deploy
+      - name: Build and start the API and the identity service
+        run: |
+          pnpm --filter @task-platform/api --filter @task-platform/identity build
           nohup node apps/api/dist/main.js > api.log 2>&1 &
-          for _ in $(seq 1 30); do
-            curl -fsS http://localhost:3000/health && exit 0
-            sleep 1
+          DATABASE_URL="$IDENTITY_DATABASE_URL" PORT=3002 nohup node apps/identity/dist/main.js > identity.log 2>&1 &
+          for port in 3000 3002; do
+            healthy=false
+            for _ in $(seq 1 30); do
+              if curl -fsS "http://localhost:$port/health"; then healthy=true; break; fi
+              sleep 1
+            done
+            if [ "$healthy" != true ]; then
+              echo "::error::the service on :$port did not become healthy"
+              exit 1
+            fi
           done
-          echo "::error::the API did not become healthy"
-          exit 1
       # Two users signed in through cognito-local: auth, ownership, isolation in both directions,
-      # pagination; every check prints PASS/FAIL, and the run deletes only its own tasks.
+      # pagination, and the group rules (admin, invitation, membership); every check prints
+      # PASS/FAIL, and the run deletes only its own tasks and groups.
       - name: End-to-end checks
         run: apps/api/scripts/e2e-stack.sh
         env:
           E2E_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-      - name: API and stack logs
+      - name: Service and stack logs
         if: failure()
         run: |
           cat api.log || true
+          cat identity.log || true
           docker compose logs || true
 
   # Single required status check for the main-branch ruleset: green only if every gate passed.

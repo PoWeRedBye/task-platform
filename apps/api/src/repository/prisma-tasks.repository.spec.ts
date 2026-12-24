@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 
-import { DatabaseUnavailableError } from '../common/errors/index.js';
+import { DatabaseUnavailableError } from '@task-platform/nest-common';
+
 import type { PrismaService } from '../database/index.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaTasksRepository } from './prisma-tasks.repository.js';

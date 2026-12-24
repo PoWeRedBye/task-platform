@@ -4,7 +4,7 @@ import { checkTaskTitle } from './task-title';
 
 describe('checkTaskTitle', () => {
   it('trims the title', () => {
-    expect(checkTaskTitle('  Buy milk ')).toEqual({ ok: true, title: 'Buy milk' });
+    expect(checkTaskTitle('  Buy milk ')).toEqual({ ok: true, value: 'Buy milk' });
   });
 
   it.each(['', '   '])('rejects %j as empty', (raw) => {

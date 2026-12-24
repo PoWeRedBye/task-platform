@@ -8,8 +8,9 @@ test-results/
 *.tsbuildinfo
 next-env.d.ts
 
-# Prisma generated client
+# Prisma generated clients
 apps/api/src/generated/
+apps/identity/src/generated/
 
 # Environment / secrets
 .env

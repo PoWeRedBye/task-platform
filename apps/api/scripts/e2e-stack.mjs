@@ -1,17 +1,19 @@
-// End-to-end check of a running API with the access tokens of two real users of the user pool.
-// Creates tasks as both, verifies list/delete/ownership behaviour, and always removes what it made.
-// e2e-stack.sh signs the users in against the local stack and runs this script.
+// End-to-end check of the running task API and identity service with the access tokens of two
+// real users of the user pool. Creates tasks and a group as both, verifies ownership, isolation and
+// the group rules, and always removes what it made. e2e-stack.sh signs the users in against the
+// local stack and runs this script.
 //
-//   API_URL=… ACCESS_TOKEN=… OTHER_ACCESS_TOKEN=… [E2E_RUN_ID=…] node e2e-stack.mjs        # checks
-//   API_URL=… ACCESS_TOKEN=… OTHER_ACCESS_TOKEN=… E2E_RUN_ID=… node e2e-stack.mjs --cleanup # cleanup
+//   API_URL=… IDENTITY_URL=… ACCESS_TOKEN=… OTHER_ACCESS_TOKEN=… [E2E_RUN_ID=…] node e2e-stack.mjs
+//   … E2E_RUN_ID=… node e2e-stack.mjs --cleanup
 //
-// Every task of a run is titled "[e2e <run id>] …" (in CI the run id is
-// "<GitHub run id>-<attempt>"). Cleanup deletes only the tasks of this namespace, so it never
-// touches real tasks, another run that is going on at the same time, or another attempt.
+// Every task and group of a run is named "[e2e <run id>] …" (in CI the run id is
+// "<GitHub run id>-<attempt>"). Cleanup deletes only the tasks and groups of this namespace, so it
+// never touches real data, another run that is going on at the same time, or another attempt.
 import assert from 'node:assert/strict';
 
 const cleanupOnly = process.argv.includes('--cleanup');
 const apiUrl = (process.env.API_URL ?? '').replace(/\/+$/, '');
+const identityUrl = (process.env.IDENTITY_URL ?? '').replace(/\/+$/, '');
 const token = process.env.ACCESS_TOKEN ?? '';
 // The second user: isolation is checked in both directions.
 const otherToken = process.env.OTHER_ACCESS_TOKEN ?? '';
@@ -21,8 +23,8 @@ function fail(message) {
   process.exit(2);
 }
 
-if (!apiUrl || !token || !otherToken)
-  fail('API_URL, ACCESS_TOKEN and OTHER_ACCESS_TOKEN are required');
+if (!apiUrl || !identityUrl || !token || !otherToken)
+  fail('API_URL, IDENTITY_URL, ACCESS_TOKEN and OTHER_ACCESS_TOKEN are required');
 
 // A cleanup must name the run it cleans up, and so must CI; a local check run makes its own id.
 let runId = process.env.E2E_RUN_ID ?? '';
@@ -32,11 +34,11 @@ runId ||= `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 if (!/^[\w.-]{1,64}$/.test(runId)) fail(`E2E_RUN_ID must match [A-Za-z0-9_.-]{1,64}: ${runId}`);
 const NAMESPACE = `[e2e ${runId}]`;
 
-async function call(method, path, { body, auth = true, as = token } = {}) {
+async function call(method, path, { body, auth = true, as = token, base = apiUrl } = {}) {
   const headers = { accept: 'application/json' };
   if (auth) headers.authorization = `Bearer ${as}`;
   if (body !== undefined) headers['content-type'] = 'application/json';
-  const response = await fetch(`${apiUrl}${path}`, {
+  const response = await fetch(`${base}${path}`, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -80,10 +82,30 @@ async function cleanupFor(as) {
   return leftovers.length;
 }
 
-/** Each user can only delete their own tasks, so cleanup runs once per user. */
+/** A call to the identity service. */
+function identity(method, path, options = {}) {
+  return call(method, path, { ...options, base: identityUrl });
+}
+
+/** Takes the user out of a group of this run: the admin deletes it, a member leaves it. */
+async function leaveGroupFor(as) {
+  const me = await identity('GET', '/me', { as });
+  assert.equal(me.status, 200, `profile failed (request ${me.requestId})`);
+  const group = me.body.group;
+  if (!group?.name.startsWith(`${NAMESPACE} `)) return 0;
+  const left = group.isAdmin
+    ? await identity('DELETE', `/groups/${group.id}`, { as })
+    : await identity('DELETE', `/groups/${group.id}/members/${me.body.id}`, { as });
+  assert.ok([204, 404].includes(left.status), `cleanup of group ${group.id} failed`);
+  return 1;
+}
+
+/** Each user can only delete their own tasks and group, so cleanup runs once per user. */
 async function cleanup() {
   const removed = (await cleanupFor(token)) + (await cleanupFor(otherToken));
-  console.log(`cleanup ${NAMESPACE}: removed ${removed} task(s)`);
+  // The member leaves first, so the admin's delete is the last change to the group.
+  const groups = (await leaveGroupFor(otherToken)) + (await leaveGroupFor(token));
+  console.log(`cleanup ${NAMESPACE}: removed ${removed} task(s), left ${groups} group(s)`);
 }
 
 const checks = [];
@@ -206,6 +228,101 @@ check('deletes the task, then reports it as gone', async () => {
   assert.ok(!list.some((task) => task.id === state.task.id), 'the deleted task is still listed');
 });
 
+check('identity: health is public, group routes need a token', async () => {
+  const health = await identity('GET', '/health', { auth: false });
+  assert.equal(health.status, 200);
+  assert.equal(health.body.status, 'ok');
+  const anonymous = await identity('GET', '/me', { auth: false });
+  assert.equal(anonymous.status, 401);
+});
+
+check('identity: both users start without a group', async () => {
+  for (const as of [token, otherToken]) {
+    const me = await identity('GET', '/me', { as });
+    assert.equal(me.status, 200, `profile failed (request ${me.requestId})`);
+    assert.equal(
+      me.body.group,
+      null,
+      `${me.body.email} is already in "${me.body.group?.name}": an interrupted run? ` +
+        'make e2e-stack-cleanup E2E_RUN_ID=<its run id>',
+    );
+  }
+  const other = await identity('GET', '/me', { as: otherToken });
+  state.other = other.body;
+});
+
+check('identity: the creator of a group is its admin, and one group is the limit', async () => {
+  const created = await identity('POST', '/groups', { body: { name: `  ${NAMESPACE} team ` } });
+  assert.equal(created.status, 201, `create group failed (request ${created.requestId})`);
+  assert.equal(created.body.name, `${NAMESPACE} team`, 'name is trimmed');
+  assert.equal(created.body.isAdmin, true);
+  state.group = created.body;
+  const second = await identity('POST', '/groups', { body: { name: `${NAMESPACE} second` } });
+  assert.equal(second.status, 409);
+});
+
+check('identity: an outsider cannot see the members of a group', async () => {
+  const members = await identity('GET', `/groups/${state.group.id}/members`, { as: otherToken });
+  assert.equal(members.status, 404);
+});
+
+check('identity: the admin invites by email (stored lower-case), the invitee sees it', async () => {
+  const invited = await identity('POST', `/groups/${state.group.id}/invitations`, {
+    body: { email: state.other.email.toUpperCase() },
+  });
+  assert.equal(invited.status, 201, `invite failed (request ${invited.requestId})`);
+  assert.equal(invited.body.email, state.other.email);
+  const again = await identity('POST', `/groups/${state.group.id}/invitations`, {
+    body: { email: state.other.email },
+  });
+  assert.equal(again.status, 409, 'the same address is invited twice');
+  const received = await identity('GET', '/me/invitations', { as: otherToken });
+  assert.equal(received.status, 200);
+  state.invitation = received.body.find((item) => item.groupId === state.group.id);
+  assert.ok(state.invitation, 'the invitee does not see the invitation');
+  assert.equal(state.invitation.groupName, `${NAMESPACE} team`);
+});
+
+check('identity: accepting the invitation makes the invitee a member, not an admin', async () => {
+  const accepted = await identity('POST', `/me/invitations/${state.invitation.id}/accept`, {
+    as: otherToken,
+  });
+  assert.equal(accepted.status, 200, `accept failed (request ${accepted.requestId})`);
+  assert.equal(accepted.body.id, state.group.id);
+  assert.equal(accepted.body.isAdmin, false);
+  const members = await identity('GET', `/groups/${state.group.id}/members`);
+  assert.equal(members.status, 200);
+  const roles = Object.fromEntries(members.body.map((member) => [member.userId, member.isAdmin]));
+  assert.equal(roles[state.other.id], false);
+  assert.equal(Object.values(roles).filter(Boolean).length, 1, 'exactly one admin');
+  const pending = await identity('GET', `/groups/${state.group.id}/invitations`);
+  assert.equal(pending.body.length, 0, 'the accepted invitation is still pending');
+});
+
+check('identity: a member can neither invite nor remove the admin', async () => {
+  const invite = await identity('POST', `/groups/${state.group.id}/invitations`, {
+    body: { email: `${runId}@example.com` },
+    as: otherToken,
+  });
+  assert.equal(invite.status, 403);
+  const me = await identity('GET', '/me');
+  const remove = await identity('DELETE', `/groups/${state.group.id}/members/${me.body.id}`, {
+    as: otherToken,
+  });
+  assert.equal(remove.status, 403);
+});
+
+check('identity: the admin removes the member, then deletes the group', async () => {
+  const removed = await identity('DELETE', `/groups/${state.group.id}/members/${state.other.id}`);
+  assert.equal(removed.status, 204);
+  const other = await identity('GET', '/me', { as: otherToken });
+  assert.equal(other.body.group, null, 'the removed member is still in the group');
+  const deleted = await identity('DELETE', `/groups/${state.group.id}`);
+  assert.equal(deleted.status, 204);
+  const me = await identity('GET', '/me');
+  assert.equal(me.body.group, null, 'the admin is still in the deleted group');
+});
+
 console.log(`run ${NAMESPACE}`);
 if (cleanupOnly) {
   await cleanup();
@@ -283,7 +400,7 @@ async function writeJobSummary(results, ok, summary) {
   await appendFile(
     file,
     [
-      `### Live API e2e ${NAMESPACE}: ${ok ? 'passed' : 'FAILED'}`,
+      `### Stack e2e ${NAMESPACE}: ${ok ? 'passed' : 'FAILED'}`,
       '',
       summary,
       '',

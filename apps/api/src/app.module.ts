@@ -2,19 +2,25 @@ import type { DynamicModule } from '@nestjs/common';
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 
-import { AuthGuard } from './common/guards/index.js';
-import { JsonLogger } from './common/logging/index.js';
-import { HealthController, TasksController } from './controllers/index.js';
+import type { ServiceConfig } from '@task-platform/nest-common';
+import {
+  APP_CONFIG,
+  AccessTokenVerifier,
+  AuthGuard,
+  CognitoAccessTokenVerifier,
+  HealthController,
+  JsonLogger,
+} from '@task-platform/nest-common';
+
+import { TasksController } from './controllers/index.js';
 import { PrismaModule } from './database/index.js';
-import type { AppConfig } from './env-config.js';
-import { APP_CONFIG } from './env-config.js';
 import { PrismaTasksRepository, TasksRepository } from './repository/index.js';
-import { AccessTokenVerifier, CognitoAccessTokenVerifier, TasksService } from './services/index.js';
+import { TasksService } from './services/index.js';
 
 @Module({})
 export class AppModule {
   /** Config and logger are created before Nest starts, so they are passed in, not discovered. */
-  static forRoot(config: AppConfig, logger: JsonLogger): DynamicModule {
+  static forRoot(config: ServiceConfig, logger: JsonLogger): DynamicModule {
     return {
       module: AppModule,
       global: true,

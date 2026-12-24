@@ -91,21 +91,21 @@ body {
   background: var(--danger);
 }
 
-.task-form {
+.inline-form {
   display: grid;
   gap: 8px;
 }
 
-.task-form__label {
+.inline-form__label {
   font-weight: 600;
 }
 
-.task-form__row {
+.inline-form__row {
   display: flex;
   gap: 8px;
 }
 
-.task-form__input {
+.inline-form__input {
   flex: 1;
   min-width: 0;
   padding: 10px 12px;
@@ -114,16 +114,16 @@ body {
   border-radius: 8px;
 }
 
-.task-form__input:focus-visible {
+.inline-form__input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
 
-.task-form__input[aria-invalid='true'] {
+.inline-form__input[aria-invalid='true'] {
   border-color: var(--danger);
 }
 
-.task-form__error {
+.inline-form__error {
   margin: 0;
   color: var(--danger);
   font-size: 0.875rem;
@@ -199,13 +199,13 @@ body {
   color: var(--text);
 }
 
-.task-list {
+.item-list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.task-list__item {
+.item-list__item {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -214,11 +214,11 @@ body {
   border-top: 1px solid var(--border);
 }
 
-.task-list__item:first-child {
+.item-list__item:first-child {
   border-top: none;
 }
 
-.task-list__main {
+.item-list__main {
   display: flex;
   flex: 1;
   flex-wrap: wrap;
@@ -227,17 +227,17 @@ body {
   min-width: 0;
 }
 
-.task-list__title {
+.item-list__title {
   overflow-wrap: anywhere;
 }
 
-.task-list__date {
+.item-list__date {
   flex-shrink: 0;
   color: var(--muted);
   font-size: 0.875rem;
 }
 
-.task-list__error {
+.item-list__error {
   flex-basis: 100%;
   margin: 0;
   color: var(--danger);
@@ -259,13 +259,13 @@ body {
 }
 
 @media (max-width: 480px) {
-  .task-form__row,
-  .task-list__item {
+  .inline-form__row,
+  .item-list__item {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .task-list__item {
+  .item-list__item {
     gap: 2px;
   }
 }
@@ -337,4 +337,50 @@ body {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+/* Team: the group, its members and invitations. */
+.team {
+  display: grid;
+  gap: 16px;
+}
+
+.team__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.team__name {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.team__role {
+  color: var(--muted);
+}
+
+.team__subtitle {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.item-list__actions {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.action {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+}
+
+.action__error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 0.875rem;
 }

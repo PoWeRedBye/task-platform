@@ -1,7 +1,8 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
 
-import { captureLogs } from '../test/support/fakes.js';
+import { captureLogs } from '@task-platform/nest-common/testing';
+
 import { TEST_ENV } from '../test/support/test-env.js';
 import { createApp } from './create-app.js';
 

@@ -4,11 +4,13 @@ import { renderToString } from 'react-dom/server';
 
 import type { ApiClient } from '@/lib/api-client';
 import { createApiClient } from '@/lib/api-client';
+import { createIdentityClient } from '@/lib/identity-client';
 
 import {
   REFRESH_TOKEN_KEY,
   authReply,
   fakeApiClient,
+  fakeIdentityClient,
   jsonReply,
   makeTask,
   page,
@@ -26,7 +28,10 @@ jest.mock('@/lib/api-client', () => ({
   createApiClient: jest.fn(),
 }));
 
+jest.mock('@/lib/identity-client', () => ({ createIdentityClient: jest.fn() }));
+
 const createApiClientMock = jest.mocked(createApiClient);
+const createIdentityClientMock = jest.mocked(createIdentityClient);
 const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
 
 /** The auth options the app passed when it created its current client. */
@@ -52,6 +57,7 @@ beforeEach(() => {
   globalThis.fetch = fetchMock;
   client = fakeApiClient({ listTasks: jest.fn().mockResolvedValue(page([makeTask('1', 'Mine')])) });
   createApiClientMock.mockReset().mockReturnValue(client);
+  createIdentityClientMock.mockReset().mockReturnValue(fakeIdentityClient());
 });
 
 describe('AuthenticatedApp', () => {
@@ -87,6 +93,15 @@ describe('AuthenticatedApp', () => {
 
     expect(screen.getByLabelText('Account')).toHaveTextContent('ann@example.com');
     expect(tokenName(currentAuth().getAccessToken())).toBe('token-ann');
+  });
+
+  it('shows the team panel with an identity client signed in with the same token', async () => {
+    await renderSignedIn();
+
+    expect(await screen.findByRole('heading', { name: 'Team' })).toBeInTheDocument();
+    expect(await screen.findByLabelText('Create a group')).toBeInTheDocument();
+    const auth = createIdentityClientMock.mock.calls.at(-1)?.[0];
+    expect(tokenName(auth?.getAccessToken() ?? null)).toBe('token-ann');
   });
 
   it('keeps the board after a token renewal and uses the new token', async () => {

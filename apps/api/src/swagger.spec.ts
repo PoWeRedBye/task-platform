@@ -1,9 +1,10 @@
 import { Test } from '@nestjs/testing';
 
+import { JsonLogger } from '@task-platform/nest-common';
+
 import { InMemoryTasksRepository } from '../test/support/fakes.js';
 import { TEST_ENV } from '../test/support/test-env.js';
 import { AppModule } from './app.module.js';
-import { JsonLogger } from './common/logging/index.js';
 import { loadConfig } from './env-config.js';
 import { TasksRepository } from './repository/index.js';
 import { buildOpenApiDocument } from './swagger.js';

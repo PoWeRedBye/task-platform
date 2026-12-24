@@ -265,3 +265,66 @@ test('older tasks load page by page, 20 at a time, through the exposed cursor he
   await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'My tasks (25)' })).toBeVisible();
 });
+
+test('team: create a group, invite once however often clicked, revoke, delete the group', async ({
+  page,
+  backend,
+}) => {
+  await signIn(page);
+  const team = page.getByRole('region', { name: 'Team' });
+
+  await team.getByLabel('Create a group').fill('Platform team');
+  await team.getByRole('button', { name: 'Create group' }).click();
+  await expect(team.getByRole('heading', { name: 'Platform team' })).toBeVisible();
+  await expect(team.getByRole('list', { name: 'Members' })).toContainText(USER_EMAIL);
+
+  const invite = team.locator('form', { has: page.getByLabel('Invite by email') });
+  await invite.getByLabel('Invite by email').fill('not-an-address');
+  await invite.getByRole('button', { name: 'Invite' }).click();
+  await expect(invite.getByRole('alert')).toHaveText('Enter a valid email address');
+
+  backend.identity.writeDelayMs = 800;
+  await invite.getByLabel('Invite by email').fill('Colleague@Example.com');
+  await clickFiveTimesAtOnce(invite.getByRole('button', { name: 'Invite' }));
+  await expect(invite.getByRole('button', { name: 'Inviting…' })).toBeDisabled();
+  const pending = team.getByRole('list', { name: 'Pending invitations' });
+  await expect(pending).toContainText('colleague@example.com');
+  backend.identity.writeDelayMs = 0;
+
+  await pending
+    .getByRole('button', { name: 'Revoke the invitation of colleague@example.com' })
+    .click();
+  await expect(team.getByText('No pending invitations')).toBeVisible();
+
+  await team.getByRole('button', { name: 'Delete group' }).click();
+  await expect(team.getByLabel('Create a group')).toBeVisible();
+  expect(backend.identity.writes.filter((write) => write.endsWith('/invitations'))).toHaveLength(1);
+  expect(backend.identity.writes.at(-1)).toMatch(/^DELETE \/groups\/group-1$/);
+});
+
+test('team: join a group from a received invitation, then leave it', async ({ page, backend }) => {
+  backend.identity.received = [
+    {
+      id: 'invitation-9',
+      groupId: 'group-9',
+      groupName: 'Alpha',
+      invitedByEmail: 'boss@example.com',
+      createdAt: '2026-12-01T10:00:00.000Z',
+    },
+  ];
+  await signIn(page);
+  const team = page.getByRole('region', { name: 'Team' });
+
+  await expect(team.getByText('Invited by boss@example.com')).toBeVisible();
+  await team.getByRole('button', { name: 'Join Alpha' }).click();
+  await expect(team.getByRole('heading', { name: 'Alpha' })).toBeVisible();
+  await expect(team.getByLabel('Invite by email')).toBeHidden();
+
+  await team.getByRole('button', { name: 'Leave group' }).click();
+  await expect(team.getByLabel('Create a group')).toBeVisible();
+  await expect(team.getByText('No invitations')).toBeVisible();
+  expect(backend.identity.writes).toEqual([
+    'POST /me/invitations/invitation-9/accept',
+    'DELETE /groups/group-9/members/e2e-user',
+  ]);
+});

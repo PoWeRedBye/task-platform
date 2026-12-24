@@ -1,12 +1,8 @@
 import { Injectable } from '@nestjs/common';
 
-import type {
-  AuthenticatedUser,
-  CreateTaskInput,
-  Task,
-  TaskPage,
-  TaskPageQuery,
-} from '../interfaces/index.js';
+import type { AuthenticatedUser } from '@task-platform/nest-common';
+
+import type { CreateTaskInput, Task, TaskPage, TaskPageQuery } from '../interfaces/index.js';
 import { TasksRepository } from '../repository/index.js';
 
 @Injectable()

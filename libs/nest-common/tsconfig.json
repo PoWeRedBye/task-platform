@@ -1,0 +1,9 @@
+{
+  "extends": "@task-platform/tsconfig/tsconfig.backend.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "./dist",
+    "types": ["node", "jest"]
+  },
+  "include": ["src", "test"]
+}

@@ -9,7 +9,7 @@ interface TaskListProps {
 
 export function TaskList({ tasks, onDelete }: Readonly<TaskListProps>) {
   return (
-    <ul className="task-list" aria-label="Tasks">
+    <ul className="item-list" aria-label="Tasks">
       {tasks.map((task) => (
         <TaskItem key={task.id} task={task} onDelete={onDelete} />
       ))}

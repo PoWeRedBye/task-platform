@@ -26,15 +26,16 @@ import {
 } from '@nestjs/swagger';
 import type { Response } from 'express';
 
-import { CurrentUser } from '../common/decorators/index.js';
+import type { AuthenticatedUser } from '@task-platform/nest-common';
+import { ApiErrorResponseDto, CurrentUser } from '@task-platform/nest-common';
+
 import { encodeTaskCursor } from '../common/pagination/index.js';
 import {
   CreateTaskRequestDto,
   ListTasksRequestDto,
   TaskIdRequestDto,
 } from '../dto/request/index.js';
-import { ApiErrorResponseDto, TaskResponseDto } from '../dto/response/index.js';
-import type { AuthenticatedUser } from '../interfaces/index.js';
+import { TaskResponseDto } from '../dto/response/index.js';
 import { TasksService } from '../services/index.js';
 
 const NEXT_CURSOR_HEADER = 'x-next-cursor';

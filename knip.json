@@ -5,12 +5,21 @@
       "entry": ["src/main.ts", "scripts/*.mjs"],
       "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.mjs"]
     },
+    "apps/identity": {
+      "entry": ["src/main.ts", "scripts/*.mjs"],
+      "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.mjs"]
+    },
     "apps/web": {
       "project": ["src/**/*.{ts,tsx}", "test/**/*.ts", "e2e/**/*.ts", "scripts/**/*.mjs"],
       "entry": ["scripts/*.mjs"]
     },
     "libs/api-types-generator": {
-      "ignore": ["src/task-platform-open-api-schema.ts"]
+      "ignore": ["src/task-platform-open-api-schema.ts", "src/identity-open-api-schema.ts"]
+    },
+    "libs/nest-common": {
+      "entry": ["src/index.ts", "src/testing/index.ts"],
+      "project": ["src/**/*.ts", "test/**/*.ts"]
     }
-  }
+  },
+  "ignoreDependencies": ["supports-color"]
 }

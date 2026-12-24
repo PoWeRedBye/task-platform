@@ -16,8 +16,8 @@ function shouldRetry(failureCount: number, error: unknown): boolean {
 }
 
 /**
- * Query client for one page load. Data is not refetched on window focus or reconnect: the API is
- * billed per request, and the only other writer of a user's tasks is the user.
+ * Query client for one page load. Data is not refetched on window focus or reconnect: every write
+ * of this tab invalidates what it changed, and a reload or "Try again" fetches the rest.
  */
 export function createQueryClient(): QueryClient {
   return new QueryClient({

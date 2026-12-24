@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# End-to-end check of the API running on the local stack (`make up`, then the API on :3000):
-# makes sure the two e2e users exist in cognito-local, signs both in and runs e2e-stack.mjs with
-# their access tokens. Isolation between the two users is part of the check.
+# End-to-end check of the services running on the local stack (`make dev`: the task API on :3000,
+# the identity service on :3002): makes sure the two e2e users exist in cognito-local, signs both
+# in and runs e2e-stack.mjs with their access tokens. Isolation between the two users is part of
+# the check.
 #   usage: e2e-stack.sh [--cleanup]
-# Overrides: API_URL, COGNITO_ENDPOINT, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, E2E_RUN_ID.
+# Overrides: API_URL, IDENTITY_URL, COGNITO_ENDPOINT, COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID,
+# E2E_RUN_ID.
 set -euo pipefail
 
 api_url="${API_URL:-http://localhost:3000}"
+identity_url="${IDENTITY_URL:-http://localhost:3002}"
 cognito="${COGNITO_ENDPOINT:-http://localhost:9229}"
 pool="${COGNITO_USER_POOL_ID:-local_taskplatform}"
 client="${COGNITO_CLIENT_ID:-taskplatformweb}"
@@ -54,5 +57,5 @@ ACCESS_TOKEN=$(sign_in "$user")
 OTHER_ACCESS_TOKEN=$(sign_in "$other")
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
-API_URL="$api_url" ACCESS_TOKEN="$ACCESS_TOKEN" OTHER_ACCESS_TOKEN="$OTHER_ACCESS_TOKEN" \
+API_URL="$api_url" IDENTITY_URL="$identity_url" ACCESS_TOKEN="$ACCESS_TOKEN" OTHER_ACCESS_TOKEN="$OTHER_ACCESS_TOKEN" \
   node "$script_dir/e2e-stack.mjs" "$@"
